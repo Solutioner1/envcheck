@@ -96,8 +96,9 @@ def _parse_quoted_value(remaining: str, quote_char: str, lines: list, i: int, li
                 i += 1
         else:
             # Reached end of file without closing quote
+            qname = 'double' if quote_char == '"' else 'single'
             raise EnvParseError(
-                f"Unclosed {'double' if quote_char == '\"' else 'single'}-quoted string starting at line {start_line}",
+                f"Unclosed {qname}-quoted string starting at line {start_line}",
                 file_path,
                 start_line
             )
