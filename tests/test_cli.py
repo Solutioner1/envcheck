@@ -217,3 +217,81 @@ class TestMain:
         with pytest.raises(SystemExit) as exc_info:
             main(['--version'])
         assert exc_info.value.code == 0
+
+    def test_strict_mode_missing_vars(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["MISSING_VAR"]\n')
+            # No .env file
+
+            exit_code = main([tmpdir, '--strict'])
+
+            assert exit_code == 1
+
+    def test_strict_mode_unused_vars(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('print("hello")\n')
+            (root / '.env').write_text('UNUSED_VAR=value\n')
+
+            exit_code = main([tmpdir, '--strict'])
+
+            assert exit_code == 1
+
+    def test_custom_env_file_path(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            (root / 'custom.env').write_text('API_KEY=secret\n')
+
+            exit_code = main([tmpdir, '--env-file', 'custom.env'])
+
+            assert exit_code == 0
+
+    def test_custom_example_file_path(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            (root / '.env').write_text('API_KEY=secret\n')
+            (root / 'custom.example').write_text('API_KEY=\n')
+
+            exit_code = main([tmpdir, '--example-file', 'custom.example'])
+
+            assert exit_code == 0
+
+    def test_invalid_env_file_path(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            # Non-existent env file
+
+            exit_code = main([tmpdir, '--env-file', 'nonexistent.env'])
+
+            assert exit_code == 1  # Missing variable since env file not found
+
+    def test_multiple_missing_vars_exit_code(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\na = os.environ["VAR1"]\nb = os.environ["VAR2"]\n')
+            # No .env file
+
+            exit_code = main([tmpdir])
+
+            assert exit_code == 1
+
+    def test_help_flag(self):
+        import io
+        import sys
+        old_stdout = sys.stdout
+        sys.stdout = io.StringIO()
+        try:
+            with pytest.raises(SystemExit) as exc_info:
+                main(['--help'])
+            output = sys.stdout.getvalue()
+        finally:
+            sys.stdout = old_stdout
+
+        assert exc_info.value.code == 0
+        assert 'envcheck' in output
+        assert '--strict' in output
+        assert '--example' in output

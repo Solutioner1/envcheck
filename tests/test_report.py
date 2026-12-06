@@ -65,11 +65,13 @@ class TestFormatVarList:
         assert 'API_KEY' in result
 
     def test_multiple_vars_sorted(self):
+        Colors.disable()
         result = format_var_list({'Z_VAR', 'A_VAR', 'M_VAR'})
         lines = result.strip().split('\n')
         assert lines[0].strip() == 'A_VAR'
         assert lines[1].strip() == 'M_VAR'
         assert lines[2].strip() == 'Z_VAR'
+        Colors.enable()
 
     def test_custom_indent(self):
         result = format_var_list({'VAR1'}, indent='-> ')
@@ -214,3 +216,81 @@ class TestPrintReport:
         out = output.getvalue()
         # Should not contain ANSI color codes
         assert '\033[' not in out
+
+    def test_missing_vars_count_in_output(self):
+        result = CheckResult(
+            missing={'SECRET_KEY', 'API_KEY', 'DEBUG'},
+            unused=set(),
+            defined_in_env={},
+            defined_in_example={},
+            used_in_code={'SECRET_KEY', 'API_KEY', 'DEBUG'}
+        )
+
+        output = io.StringIO()
+        exit_code = print_report(result, use_color=False, output=output)
+
+        assert exit_code == 1
+        out = output.getvalue()
+        assert 'Missing variables' in out
+        # Should list all 3 missing vars
+        assert 'SECRET_KEY' in out
+        assert 'API_KEY' in out
+        assert 'DEBUG' in out
+
+    def test_unused_vars_count_in_output(self):
+        result = CheckResult(
+            missing=set(),
+            unused={'OLD_VAR', 'DEPRECATED', 'UNUSED'},
+            defined_in_env={'OLD_VAR', 'DEPRECATED', 'UNUSED', 'API_KEY'},
+            defined_in_example={'OLD_VAR', 'DEPRECATED', 'UNUSED', 'API_KEY'},
+            used_in_code={'API_KEY'}
+        )
+
+        output = io.StringIO()
+        exit_code = print_report(result, use_color=False, output=output)
+
+        assert exit_code == 0
+        out = output.getvalue()
+        assert 'Unused variables' in out
+        assert 'OLD_VAR' in out
+        assert 'DEPRECATED' in out
+        assert 'UNUSED' in out
+
+    def test_both_missing_and_unused_summary(self):
+        result = CheckResult(
+            missing={'MISSING1', 'MISSING2'},
+            unused={'UNUSED1', 'UNUSED2'},
+            defined_in_env={'UNUSED1', 'UNUSED2', 'API_KEY'},
+            defined_in_example={'UNUSED1', 'UNUSED2', 'API_KEY'},
+            used_in_code={'MISSING1', 'MISSING2', 'API_KEY'}
+        )
+
+        output = io.StringIO()
+        exit_code = print_report(result, use_color=False, output=output)
+
+        assert exit_code == 1
+        out = output.getvalue()
+        assert 'Missing variables' in out
+        assert 'Unused variables' in out
+        assert 'MISSING1' in out
+        assert 'MISSING2' in out
+        assert 'UNUSED1' in out
+        assert 'UNUSED2' in out
+
+    def test_clean_output_no_issues(self):
+        result = CheckResult(
+            missing=set(),
+            unused=set(),
+            defined_in_env={'API_KEY', 'DEBUG'},
+            defined_in_example={'API_KEY', 'DEBUG'},
+            used_in_code={'API_KEY', 'DEBUG'}
+        )
+
+        output = io.StringIO()
+        exit_code = print_report(result, use_color=False, output=output)
+
+        assert exit_code == 0
+        out = output.getvalue()
+        assert '✓ All environment variables are properly configured' in out
+        assert 'Missing' not in out
+        assert 'Unused' not in out
