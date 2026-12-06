@@ -12,16 +12,32 @@ PYTHON_PATTERNS = [
     re.compile(r'os\.environ\.get\s*\(\s*["\']([A-Za-z_][A-Za-z0-9_]*)["\']'),
     re.compile(r'os\.getenv\s*\(\s*["\']([A-Za-z_][A-Za-z0-9_]*)["\']'),
     re.compile(r'getenv\s*\(\s*["\']([A-Za-z_][A-Za-z0-9_]*)["\']'),
+    re.compile(r'os\.environ\.setdefault\s*\(\s*["\']([A-Za-z_][A-Za-z0-9_]*)["\']'),
 ]
 
+# JS patterns that capture single variables directly
 JS_PATTERNS = [
     # process.env.get("VAR") - must come before dot notation
     re.compile(r'process\.env\.get\s*\(\s*["\']([A-Za-z_][A-Za-z0-9_]*)["\']\s*\)'),
-    # process.env["VAR"]
+    # process.env["VAR"] / process.env['VAR']
     re.compile(r'process\.env\s*\[\s*["\']([A-Za-z_][A-Za-z0-9_]*)["\']\s*\]'),
     # process.env.VAR - but not process.env.get (exclude "get" specifically)
     re.compile(r'process\.env\s*\.\s*(?!get\b)([A-Za-z_][A-Za-z0-9_]*)\b'),
 ]
+
+# Pattern to detect destructuring from process.env
+# Handles: const { VAR1, VAR2 } = process.env;
+# const { VAR1: alias } = process.env;
+# const { VAR1, VAR2 }: { VAR1: string } = process.env;  (TypeScript)
+JS_DESTRUCTURING_PATTERN = re.compile(
+    r'(?:const|let|var)\s+\{([^}]+)\}\s*(?::\s*\{[^}]+\})?\s*=\s*process\.env\b'
+)
+
+# Pattern to extract individual variable names from destructuring braces
+# Handles: VAR, VAR: alias, with optional whitespace
+DESTRUCTURING_VAR_PATTERN = re.compile(
+    r'([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*[A-Za-z_][A-Za-z0-9_]*)?'
+)
 
 # File extensions to scan
 PYTHON_EXTS = {'.py'}
@@ -67,6 +83,14 @@ def scan_file(file_path: Path) -> Set[str]:
     for pattern in patterns:
         matches = pattern.findall(content)
         vars_found.update(matches)
+
+    # Handle JS destructuring: const { VAR1, VAR2: alias } = process.env;
+    if file_path.suffix.lower() in JS_EXTS:
+        destructuring_matches = JS_DESTRUCTURING_PATTERN.findall(content)
+        for match in destructuring_matches:
+            # Extract individual variable names from the braces content
+            var_matches = DESTRUCTURING_VAR_PATTERN.findall(match)
+            vars_found.update(var_matches)
 
     return vars_found
 

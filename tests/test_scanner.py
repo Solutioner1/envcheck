@@ -141,6 +141,55 @@ const url = process.env.get("DATABASE_URL");
         # Should not crash, returns empty set
         assert result == set()
 
+    def test_python_os_environ_setdefault(self):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as f:
+            f.write('import os\nvalue = os.environ.setdefault("DEFAULT_VAR", "fallback")\n')
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == {'DEFAULT_VAR'}
+
+    def test_python_single_quotes(self):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as f:
+            f.write("import os\nvalue = os.environ['SINGLE_QUOTE']\n")
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == {'SINGLE_QUOTE'}
+
+    def test_python_os_environ_get_with_default(self):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as f:
+            f.write('import os\nvalue = os.environ.get("WITH_DEFAULT", "default_val")\n')
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == {'WITH_DEFAULT'}
+
+    def test_js_single_quotes_brackets(self):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.js', delete=False) as f:
+            f.write("const debug = process.env['DEBUG'];\n")
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == {'DEBUG'}
+
+    def test_js_destructuring_process_env(self):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.js', delete=False) as f:
+            f.write('const { API_KEY, DEBUG } = process.env;\n')
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == {'API_KEY', 'DEBUG'}
+
+    def test_js_destructuring_renamed(self):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.js', delete=False) as f:
+            f.write('const { API_KEY: key, DEBUG: dbg } = process.env;\n')
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == {'API_KEY', 'DEBUG'}
+
+    def test_ts_destructuring_process_env(self):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.ts', delete=False) as f:
+            f.write('const { API_KEY, DEBUG }: { API_KEY: string; DEBUG: string } = process.env;\n')
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == {'API_KEY', 'DEBUG'}
+
 
 class TestScanDirectory:
     """Tests for scan_directory function."""
@@ -215,6 +264,60 @@ class TestScanDirectory:
             result = scan_directory(root)
 
             assert result == {'ROOT_VAR', 'NESTED_VAR'}
+
+    def test_skips_pycache_dir(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            pycache_dir = root / '__pycache__'
+            pycache_dir.mkdir()
+            (pycache_dir / 'cached.py').write_text('import os\nos.environ["SECRET"]\n')
+
+            result = scan_directory(root)
+
+            assert result == {'API_KEY'}
+            assert 'SECRET' not in result
+
+    def test_skips_build_dist_dirs(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            for d in ['build', 'dist']:
+                build_dir = root / d
+                build_dir.mkdir()
+                (build_dir / 'output.py').write_text('import os\nos.environ["SECRET"]\n')
+
+            result = scan_directory(root)
+
+            assert result == {'API_KEY'}
+            assert 'SECRET' not in result
+
+    def test_skips_hidden_dirs(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            hidden_dir = root / '.hidden'
+            hidden_dir.mkdir()
+            (hidden_dir / 'secret.py').write_text('import os\nos.environ["SECRET"]\n')
+
+            result = scan_directory(root)
+
+            assert result == {'API_KEY'}
+            assert 'SECRET' not in result
+
+    def test_nested_ignored_dirs(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["ROOT"]\n')
+            # node_modules inside src should also be skipped
+            nm_dir = root / 'src' / 'node_modules'
+            nm_dir.mkdir(parents=True)
+            (nm_dir / 'pkg.js').write_text('process.env.NESTED_SECRET\n')
+
+            result = scan_directory(root)
+
+            assert result == {'ROOT'}
+            assert 'NESTED_SECRET' not in result
 
 
 class TestScanProject:
