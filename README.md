@@ -24,7 +24,7 @@ source .venv/bin/activate
 .venv/bin/pytest
 ```
 
-All 153 tests should pass.
+All 202 tests should pass.
 
 ---
 
@@ -59,6 +59,7 @@ envcheck [PATH] [OPTIONS]
 | `0` | Success — no missing variables (and no unused variables unless `--strict`) |
 | `1` | Missing variables found, **or** `--strict` with unused variables |
 | `2` | Invalid project path (directory does not exist) |
+| `3` | `.env` file parse error (syntax error in file) |
 
 ---
 
@@ -127,7 +128,7 @@ envcheck/
 .venv/bin/pytest
 
 # Run with coverage
-.venv/bin/pytest --cov=src/envcheck
+.venv/bin/pytest --cov=envcheck
 
 # Run specific test module
 .venv/bin/pytest tests/test_parser.py -v

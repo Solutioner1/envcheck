@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "envcheck"
-version = "0.1.0"
+version = "0.2.0"
 description = "Check environment variables in code against .env files"
 readme = "README.md"
 requires-python = ">=3.8"
-license = {text = "MIT"}
+license = "MIT"
 authors = [
     {name = "Anshu", email = "anshu@anshu.dev"}
 ]
