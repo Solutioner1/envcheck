@@ -124,6 +124,89 @@ VALID_KEY=value'''
         result = parse_env_file(Path('/nonexistent/path/.env'))
         assert result == {}
 
+    def test_multiline_double_quoted(self):
+        content = 'MULTILINE="line1\nline2\nline3"'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'MULTILINE': 'line1\nline2\nline3'}
+
+    def test_multiline_single_quoted(self):
+        content = "MULTILINE='line1\nline2\nline3'"
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'MULTILINE': 'line1\nline2\nline3'}
+
+    def test_multiline_actual_newlines_double_quoted(self):
+        content = 'MULTILINE="line1\nline2\nline3"'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'MULTILINE': 'line1\nline2\nline3'}
+
+    def test_variable_interpolation_brace(self):
+        content = '''BASE_URL=https://api.example.com
+FULL_URL=${BASE_URL}/v1/users'''
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'BASE_URL': 'https://api.example.com', 'FULL_URL': 'https://api.example.com/v1/users'}
+
+    def test_variable_interpolation_no_brace(self):
+        content = '''BASE_URL=https://api.example.com
+FULL_URL=$BASE_URL/v1/users'''
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'BASE_URL': 'https://api.example.com', 'FULL_URL': 'https://api.example.com/v1/users'}
+
+    def test_variable_interpolation_missing_var(self):
+        content = '''FULL_URL=${MISSING_VAR}/v1/users'''
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'FULL_URL': '/v1/users'}
+
+    def test_variable_interpolation_missing_var_no_brace(self):
+        content = '''FULL_URL=$MISSING_VAR/v1/users'''
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'FULL_URL': '/v1/users'}
+
+    def test_escape_sequences_double_quoted(self):
+        content = r'MESSAGE="Line1\nLine2\tTabbed\rReturn\\Backslash\"Quote"'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'MESSAGE': 'Line1\nLine2\tTabbed\rReturn\\Backslash"Quote'}
+
+    def test_escape_sequences_single_quoted_literal(self):
+        content = r"MESSAGE='Line1\nLine2\tTabbed\rReturn\\Backslash\"Quote'"
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        # Single-quoted values are completely literal - no escape processing
+        assert result == {'MESSAGE': r'Line1\nLine2\tTabbed\rReturn\\Backslash\"Quote'}
+
+    def test_interpolation_with_escaped_dollar(self):
+        content = 'PRICE=\\$100\nAMOUNT=$PRICE'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'PRICE': '$100', 'AMOUNT': '$100'}
+
 
 class TestGetEnvVars:
     """Tests for get_env_vars function."""
