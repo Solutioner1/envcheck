@@ -11,7 +11,7 @@
 
 We take security vulnerabilities seriously. Please report security issues privately:
 
-**Email:** security@anshu.dev
+**Email:** anshudewangan027@gmail.com
 
 Please include:
 - Description of the vulnerability
