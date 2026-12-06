@@ -207,6 +207,149 @@ FULL_URL=$BASE_URL/v1/users'''
             result = parse_env_file(Path(f.name))
         assert result == {'PRICE': '$100', 'AMOUNT': '$100'}
 
+    # Phase 2 edge cases
+    def test_export_prefix_with_whitespace(self):
+        """export with varying whitespace"""
+        content = 'export  API_KEY=secret\n\t export DEBUG=true\n'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'API_KEY': 'secret', 'DEBUG': 'true'}
+
+    def test_inline_comment_unquoted_preserves_hash_in_url(self):
+        """Unquoted values: inline comment stripped, but # in URL kept if no space before"""
+        content = 'DATABASE_URL=postgres://user:pass@host:5432/db#fragment\nAPI_KEY=secret # comment'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'DATABASE_URL': 'postgres://user:pass@host:5432/db#fragment', 'API_KEY': 'secret'}
+
+    def test_hash_inside_double_quotes_preserved(self):
+        """# inside double quotes should be preserved"""
+        content = 'MESSAGE="Hello #world"\nAPI_KEY="secret#value"'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'MESSAGE': 'Hello #world', 'API_KEY': 'secret#value'}
+
+    def test_hash_inside_single_quotes_preserved(self):
+        """# inside single quotes should be preserved"""
+        content = "MESSAGE='Hello #world'\nAPI_KEY='secret#value'"
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'MESSAGE': 'Hello #world', 'API_KEY': 'secret#value'}
+
+    def test_empty_quoted_values(self):
+        """Empty double and single quoted values"""
+        content = 'EMPTY_DOUBLE=""\nEMPTY_SINGLE=\'\''
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'EMPTY_DOUBLE': '', 'EMPTY_SINGLE': ''}
+
+    def test_whitespace_around_equals(self):
+        """Various whitespace around ="""
+        content = 'KEY1 =value1\nKEY2= value2\nKEY3 = value3\nKEY4\t=\tvalue4'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'KEY1': 'value1', 'KEY2': 'value2', 'KEY3': 'value3', 'KEY4': 'value4'}
+
+    def test_multiline_with_actual_newlines_in_quotes(self):
+        """Multiline quoted values with actual newlines in file (not escaped)"""
+        content = '''MULTILINE="line1
+line2
+line3"'''
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'MULTILINE': 'line1\nline2\nline3'}
+
+    def test_multiline_single_quoted_actual_newlines(self):
+        """Multiline single-quoted values with actual newlines"""
+        content = """MULTILINE='line1
+line2
+line3'"""
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'MULTILINE': 'line1\nline2\nline3'}
+
+    def test_escaped_backslash_in_double_quotes(self):
+        """Escaped backslash \\ in double quotes"""
+        content = r'PATH="C:\\Users\\Name"'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'PATH': 'C:\\Users\\Name'}
+
+    def test_escaped_single_quote_in_double_quotes(self):
+        """Escaped single quote inside double quotes"""
+        content = 'MESSAGE="It\\\'s working"'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'MESSAGE': "It's working"}
+
+    def test_interpolation_chain(self):
+        """Chain of interpolations: A -> B -> C"""
+        content = '''A=first
+B=${A}_second
+C=${B}_third'''
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'A': 'first', 'B': 'first_second', 'C': 'first_second_third'}
+
+    def test_interpolation_self_reference_empty(self):
+        """Self-referencing variable becomes empty (not infinite loop)"""
+        content = 'VAR=${VAR}'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'VAR': ''}
+
+    def test_value_with_leading_trailing_spaces_in_quotes(self):
+        """Spaces inside quotes should be preserved"""
+        content = 'KEY="  spaced  "'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'KEY': '  spaced  '}
+
+    def test_value_without_quotes_leading_trailing_spaces_stripped(self):
+        """Unquoted values should have both leading and trailing spaces stripped"""
+        content = 'KEY=  value  '
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        # Typical .env behavior: strip both leading and trailing whitespace from unquoted values
+        assert result == {'KEY': 'value'}
+
+    def test_export_with_quoted_values(self):
+        """export with quoted values"""
+        content = 'export API_KEY="secret"\nexport DEBUG=\'true\''
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'API_KEY': 'secret', 'DEBUG': 'true'}
+
 
 class TestGetEnvVars:
     """Tests for get_env_vars function."""

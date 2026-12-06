@@ -7,13 +7,14 @@ from typing import Dict, Set
 
 def _unescape_double_quoted(value: str) -> str:
     """Unescape escape sequences in double-quoted values."""
-    # Handle escape sequences: \n, \t, \r, \\, \"
+    # Handle escape sequences: \n, \t, \r, \\, \", \'
     # Process in order: first \\ then others to avoid double-processing
     value = value.replace('\\\\', '\x00')  # Temporary placeholder for \\
     value = value.replace('\\n', '\n')
     value = value.replace('\\t', '\t')
     value = value.replace('\\r', '\r')
     value = value.replace('\\"', '"')
+    value = value.replace("\\'", "'")  # Handle escaped single quote
     value = value.replace('\x00', '\\')  # Restore \\
     return value
 
@@ -162,13 +163,13 @@ def parse_env_file(file_path: Path) -> Dict[str, str]:
         if export_match:
             stripped = stripped[export_match.end():]
 
-        match = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$', stripped)
+        match = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$', stripped)
         if not match:
             i += 1
             continue
 
         key = match.group(1)
-        value_part = match.group(2)
+        value_part = match.group(2).lstrip()  # Remove leading whitespace after =
 
         value = ""
         was_double_quoted = False
@@ -255,8 +256,11 @@ def parse_env_file(file_path: Path) -> Dict[str, str]:
                         value += '\n' + line
                         i += 1
         else:
-            # Unquoted
-            value = value_part.split('#')[0].rstrip()
+            # Unquoted - strip inline comments only when # is preceded by whitespace
+            # This preserves # in URLs like postgres://user:pass@host:5432/db#fragment
+            # Also preserve leading/trailing spaces? Shell behavior: strip trailing, preserve leading
+            # Use regex to split on whitespace + #
+            value = re.split(r'\s+#', value_part)[0].rstrip()
 
         # Process escape sequences for double-quoted values
         if was_double_quoted:

@@ -363,3 +363,100 @@ def test_scan_shell_script_vars(tmp_path):
     assert "SERVICE_API_KEY" in found
     assert "BASE_URL" in found
     assert "local_var" not in found
+
+
+class TestScanDirectorySymlinks:
+    """Tests for symlink safety in scan_directory."""
+
+    def test_skips_broken_symlink(self):
+        """Broken symlinks should not crash the scanner"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            # Create a broken symlink
+            broken_link = root / 'broken_link.py'
+            broken_link.symlink_to('/nonexistent/target.py')
+
+            result = scan_directory(root)
+
+            assert result == {'API_KEY'}
+
+    def test_follows_valid_symlink_to_file(self):
+        """Valid symlinks to files should be followed and scanned"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            # Create a valid symlink to a file
+            target_file = root / 'real_module.py'
+            target_file.write_text('import os\nos.getenv("REAL_VAR")\n')
+            link_file = root / 'linked_module.py'
+            link_file.symlink_to(target_file)
+
+            result = scan_directory(root)
+
+            assert result == {'API_KEY', 'REAL_VAR'}
+
+    def test_skips_symlink_to_ignored_dir(self):
+        """Symlinks pointing to ignored directories should not be traversed"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["ROOT_VAR"]\n')
+            # Create an ignored directory
+            ignored = root / 'node_modules'
+            ignored.mkdir()
+            (ignored / 'secret.js').write_text('process.env.SECRET\n')
+            # Create a symlink pointing to the ignored directory
+            link = root / 'link_to_nm'
+            link.symlink_to(ignored, target_is_directory=True)
+
+            result = scan_directory(root)
+
+            assert result == {'ROOT_VAR'}
+            assert 'SECRET' not in result
+
+    def test_avoids_infinite_loop_on_self_symlink(self):
+        """Symlink to parent/self should not cause infinite loop"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            # Create a symlink that points to the root itself
+            loop_link = root / 'loop'
+            loop_link.symlink_to(root, target_is_directory=True)
+
+            result = scan_directory(root)
+
+            # Should complete without infinite loop and find only main.py
+            assert result == {'API_KEY'}
+
+    def test_skips_symlink_to_git_dir(self):
+        """Symlink to .git directory should be skipped"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            git_dir = root / '.git'
+            git_dir.mkdir()
+            (git_dir / 'config.py').write_text('import os\nos.environ["GIT_SECRET"]\n')
+            # Symlink to .git
+            link = root / 'git_link'
+            link.symlink_to(git_dir, target_is_directory=True)
+
+            result = scan_directory(root)
+
+            assert result == {'API_KEY'}
+            assert 'GIT_SECRET' not in result
+
+    def test_skips_symlink_to_venv(self):
+        """Symlink to venv should be skipped"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            venv_dir = root / '.venv'
+            venv_dir.mkdir()
+            (venv_dir / 'lib.py').write_text('import os\nos.environ["VENV_SECRET"]\n')
+            link = root / 'venv_link'
+            link.symlink_to(venv_dir, target_is_directory=True)
+
+            result = scan_directory(root)
+
+            assert result == {'API_KEY'}
+            assert 'VENV_SECRET' not in result
