@@ -13,7 +13,7 @@ Supported languages: **Python** (`.py`), **JavaScript** (`.js`, `.jsx`), **TypeS
 
 ```bash
 # Clone the repository
-git clone <repo-url>
+git clone https://github.com/Solutioner1/envcheck.git
 cd envcheck
 
 # Create and activate virtual environment
