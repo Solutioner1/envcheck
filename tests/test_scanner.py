@@ -1,0 +1,234 @@
+"""Tests for the scanner module."""
+
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from envcheck.scanner import (
+    scan_file,
+    scan_directory,
+    scan_project,
+    should_skip_dir,
+    PYTHON_EXTS,
+    JS_EXTS,
+    SKIP_DIRS,
+)
+
+
+class TestShouldSkipDir:
+    """Tests for should_skip_dir function."""
+
+    def test_skips_git(self):
+        assert should_skip_dir('.git') is True
+
+    def test_skips_node_modules(self):
+        assert should_skip_dir('node_modules') is True
+
+    def test_skips_venv(self):
+        assert should_skip_dir('.venv') is True
+        assert should_skip_dir('venv') is True
+
+    def test_skips_pycache(self):
+        assert should_skip_dir('__pycache__') is True
+
+    def test_skips_hidden_dirs(self):
+        assert should_skip_dir('.hidden') is True
+
+    def test_allows_normal_dirs(self):
+        assert should_skip_dir('src') is False
+        assert should_skip_dir('tests') is False
+        assert should_skip_dir('lib') is False
+
+
+class TestScanFile:
+    """Tests for scan_file function."""
+
+    def test_python_os_environ_brackets(self):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as f:
+            f.write('import os\nvalue = os.environ["API_KEY"]\n')
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == {'API_KEY'}
+
+    def test_python_os_environ_get(self):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as f:
+            f.write('import os\nvalue = os.environ.get("DEBUG")\n')
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == {'DEBUG'}
+
+    def test_python_os_getenv(self):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as f:
+            f.write('import os\nvalue = os.getenv("DATABASE_URL")\n')
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == {'DATABASE_URL'}
+
+    def test_python_getenv_import(self):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as f:
+            f.write('from os import getenv\nvalue = getenv("SECRET_KEY")\n')
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == {'SECRET_KEY'}
+
+    def test_python_multiple_vars(self):
+        content = '''
+import os
+api = os.environ["API_KEY"]
+debug = os.environ.get("DEBUG")
+db = os.getenv("DATABASE_URL")
+'''
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == {'API_KEY', 'DEBUG', 'DATABASE_URL'}
+
+    def test_js_process_env_dot(self):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.js', delete=False) as f:
+            f.write('const apiKey = process.env.API_KEY;\n')
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == {'API_KEY'}
+
+    def test_js_process_env_brackets(self):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.js', delete=False) as f:
+            f.write('const debug = process.env["DEBUG"];\n')
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == {'DEBUG'}
+
+    def test_js_process_env_get(self):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.js', delete=False) as f:
+            f.write('const url = process.env.get("DATABASE_URL");\n')
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == {'DATABASE_URL'}
+
+    def test_js_multiple_vars(self):
+        content = '''
+const apiKey = process.env.API_KEY;
+const debug = process.env["DEBUG"];
+const url = process.env.get("DATABASE_URL");
+'''
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.js', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == {'API_KEY', 'DEBUG', 'DATABASE_URL'}
+
+    def test_tsx_file(self):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.tsx', delete=False) as f:
+            f.write('const apiKey = process.env.API_KEY;\n')
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == {'API_KEY'}
+
+    def test_ignores_non_matching_files(self):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.txt', delete=False) as f:
+            f.write('API_KEY=secret\n')
+            f.flush()
+            result = scan_file(Path(f.name))
+        assert result == set()
+
+    def test_handles_unicode_errors(self):
+        # Create a file with invalid UTF-8
+        with tempfile.NamedTemporaryFile(mode='wb', suffix='.py', delete=False) as f:
+            f.write(b'\xff\xfe import os\nvalue = os.environ["API_KEY"]\n')
+            f.flush()
+            result = scan_file(Path(f.name))
+        # Should not crash, returns empty set
+        assert result == set()
+
+
+class TestScanDirectory:
+    """Tests for scan_directory function."""
+
+    def test_scans_python_files(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            (root / 'utils.py').write_text('import os\nos.getenv("DEBUG")\n')
+
+            result = scan_directory(root)
+
+            assert result == {'API_KEY', 'DEBUG'}
+
+    def test_scans_js_files(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'app.js').write_text('process.env.API_KEY\n')
+            (root / 'config.ts').write_text('process.env["DEBUG"]\n')
+
+            result = scan_directory(root)
+
+            assert result == {'API_KEY', 'DEBUG'}
+
+    def test_skips_git_dir(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            git_dir = root / '.git'
+            git_dir.mkdir()
+            (git_dir / 'config.py').write_text('import os\nos.environ["SECRET"]\n')
+
+            result = scan_directory(root)
+
+            assert result == {'API_KEY'}
+            assert 'SECRET' not in result
+
+    def test_skips_node_modules(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            nm_dir = root / 'node_modules'
+            nm_dir.mkdir()
+            (nm_dir / 'pkg.js').write_text('process.env.SECRET\n')
+
+            result = scan_directory(root)
+
+            assert result == {'API_KEY'}
+            assert 'SECRET' not in result
+
+    def test_skips_venv(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            venv_dir = root / '.venv'
+            venv_dir.mkdir()
+            (venv_dir / 'lib.py').write_text('import os\nos.environ["SECRET"]\n')
+
+            result = scan_directory(root)
+
+            assert result == {'API_KEY'}
+            assert 'SECRET' not in result
+
+    def test_recursive_scanning(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["ROOT_VAR"]\n')
+            subdir = root / 'src' / 'utils'
+            subdir.mkdir(parents=True)
+            (subdir / 'helper.py').write_text('import os\nos.getenv("NESTED_VAR")\n')
+
+            result = scan_directory(root)
+
+            assert result == {'ROOT_VAR', 'NESTED_VAR'}
+
+
+class TestScanProject:
+    """Tests for scan_project function."""
+
+    def test_defaults_to_cwd(self):
+        # This test would need to mock cwd, skip for now
+        pass
+
+    def test_scans_given_path(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["TEST_VAR"]\n')
+
+            result = scan_project(root)
+
+            assert result == {'TEST_VAR'}
