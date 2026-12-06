@@ -22,6 +22,7 @@ cd envcheck
 python3 -m venv .venv
 source .venv/bin/activate
 
+# Install with dev dependencies
 pip install -e ".[dev]"
 
 # Run tests to verify installation
