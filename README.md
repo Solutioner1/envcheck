@@ -1,5 +1,7 @@
 # envcheck
 
+![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
+
 **envcheck** is a zero-dependency Python 3 CLI tool that scans your source code for environment variable usage and compares it against `.env` and `.env.example` files to detect:
 
 - **Missing variables** — used in code but not defined in `.env` or `.env.example`
