@@ -24,7 +24,7 @@ source .venv/bin/activate
 .venv/bin/pytest
 ```
 
-All 114 tests should pass.
+All 137 tests should pass.
 
 ---
 
