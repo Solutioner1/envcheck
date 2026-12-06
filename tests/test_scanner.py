@@ -335,3 +335,31 @@ class TestScanProject:
             result = scan_project(root)
 
             assert result == {'TEST_VAR'}
+
+def test_scan_vite_import_meta_env(tmp_path):
+    app_ts = tmp_path / "app.ts"
+    app_ts.write_text(
+        'const url = import.meta.env.VITE_API_URL;\n'
+        'const mode = import.meta.env["VITE_APP_MODE"];\n',
+        encoding="utf-8",
+    )
+    found = scan_file(app_ts)
+    assert "VITE_API_URL" in found
+    assert "VITE_APP_MODE" in found
+
+
+def test_scan_shell_script_vars(tmp_path):
+    script = tmp_path / "deploy.sh"
+    script.write_text(
+        '#!/usr/bin/env bash\n'
+        'echo "Deploying to ${DEPLOY_ENV:-staging}"\n'
+        'API_KEY="${SERVICE_API_KEY:?missing key}"\n'
+        'curl "$BASE_URL/health"\n'
+        'local_var="ignore_me"\n',
+        encoding="utf-8",
+    )
+    found = scan_file(script)
+    assert "DEPLOY_ENV" in found
+    assert "SERVICE_API_KEY" in found
+    assert "BASE_URL" in found
+    assert "local_var" not in found

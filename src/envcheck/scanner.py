@@ -25,6 +25,18 @@ JS_PATTERNS = [
     re.compile(r'process\.env\s*\.\s*(?!get\b)([A-Za-z_][A-Za-z0-9_]*)\b'),
 ]
 
+# Vite / modern ESM env access in JS/TS
+VITE_ENV_PATTERNS = [
+    re.compile(r'import\.meta\.env\s*\[\s*["\']([A-Za-z_][A-Za-z0-9_]*)["\']\s*\]'),
+    re.compile(r'import\.meta\.env\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)\b'),
+]
+
+# Shell script env access: ${VAR:-fallback}, ${VAR-fallback}, ${VAR:?msg}, or $UPPER_VAR
+SHELL_PATTERNS = [
+    re.compile(r'\$\{([A-Z_][A-Z0-9_]*)(?::?[-=?+][^}]*)?\}'),
+    re.compile(r'(?<!\$)\$([A-Z_][A-Z0-9_]*)\b'),
+]
+
 # Pattern to detect destructuring from process.env
 # Handles: const { VAR1, VAR2 } = process.env;
 # const { VAR1: alias } = process.env;
@@ -42,7 +54,8 @@ DESTRUCTURING_VAR_PATTERN = re.compile(
 # File extensions to scan
 PYTHON_EXTS = {'.py'}
 JS_EXTS = {'.js', '.jsx', '.ts', '.tsx'}
-ALL_EXTS = PYTHON_EXTS | JS_EXTS
+SHELL_EXTS = {'.sh', '.bash'}
+ALL_EXTS = PYTHON_EXTS | JS_EXTS | SHELL_EXTS
 
 # Directories to skip
 SKIP_DIRS = {'.git', 'node_modules', '.venv', 'venv', '__pycache__', '.pytest_cache', 'dist', 'build'}
@@ -59,7 +72,9 @@ def get_file_patterns(file_path: Path) -> List[re.Pattern]:
     if ext in PYTHON_EXTS:
         return PYTHON_PATTERNS
     elif ext in JS_EXTS:
-        return JS_PATTERNS
+        return JS_PATTERNS + VITE_ENV_PATTERNS
+    elif ext in SHELL_EXTS:
+        return SHELL_PATTERNS
     return []
 
 
