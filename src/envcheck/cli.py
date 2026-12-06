@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from .parser import get_env_vars, get_all_defined_vars
+from .parser import get_env_vars, get_all_defined_vars, EnvParseError
 from .scanner import scan_project
 from .report import check_env_vars, print_report
 
@@ -78,6 +78,7 @@ def main(args: Optional[list] = None) -> int:
 
     Returns:
         Exit code: 0 on success, 1 on missing/unused (with --strict) variables
+                   2 on invalid path, 3 on .env parse error
     """
     parser = create_parser()
     parsed = parser.parse_args(args)
@@ -92,9 +93,17 @@ def main(args: Optional[list] = None) -> int:
         print(f"Error: Project root '{project_root}' does not exist", file=sys.stderr)
         return 2
 
-    # Parse .env and .env.example files
-    env_vars, example_vars = get_env_vars(env_path, example_path)
-    defined_vars = get_all_defined_vars(env_path, example_path)
+    if not project_root.is_dir():
+        print(f"Error: Project root '{project_root}' is not a directory", file=sys.stderr)
+        return 2
+
+    # Parse .env and .env.example files with error handling
+    try:
+        env_vars, example_vars = get_env_vars(env_path, example_path)
+        defined_vars = get_all_defined_vars(env_path, example_path)
+    except EnvParseError as e:
+        print(f"Error parsing .env file: {e}", file=sys.stderr)
+        return 3
 
     # Scan source code for env var usage
     used_vars = scan_project(project_root)

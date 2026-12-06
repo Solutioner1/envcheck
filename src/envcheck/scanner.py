@@ -6,6 +6,17 @@ from pathlib import Path
 from typing import Set, List, Tuple
 
 
+class ScanError(Exception):
+    """Exception raised for file scanning errors."""
+
+    def __init__(self, message: str, file_path: Path = None):
+        self.file_path = file_path
+        if file_path:
+            super().__init__(f"{file_path}: {message}")
+        else:
+            super().__init__(message)
+
+
 # Patterns for different environment variable access methods
 PYTHON_PATTERNS = [
     re.compile(r'os\.environ\s*\[\s*["\']([A-Za-z_][A-Za-z0-9_]*)["\']\s*\]'),
@@ -83,12 +94,24 @@ def scan_file(file_path: Path) -> Set[str]:
     Scan a single file for environment variable usage.
 
     Returns a set of variable names found.
+
+    Silently skips files that cannot be read (binary files, permission errors, etc.)
     """
     vars_found = set()
 
     try:
+        # Check if it's a symlink first - handle broken symlinks
+        if file_path.is_symlink():
+            try:
+                # This will raise OSError if the target doesn't exist
+                file_path.resolve(strict=True)
+            except OSError:
+                # Broken symlink - skip silently
+                return vars_found
+
         content = file_path.read_text(encoding="utf-8")
     except (UnicodeDecodeError, OSError):
+        # Skip binary files, permission errors, etc.
         return vars_found
 
     patterns = get_file_patterns(file_path)

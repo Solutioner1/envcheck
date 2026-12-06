@@ -295,3 +295,69 @@ class TestMain:
         assert 'envcheck' in output
         assert '--strict' in output
         assert '--example' in output
+
+    def test_invalid_path_is_file_not_dir(self):
+        """Exit code 2 when path exists but is a file, not a directory"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            file_path = root / 'somefile.txt'
+            file_path.write_text('content')
+
+            exit_code = main([str(file_path)])
+
+            assert exit_code == 2
+
+    def test_env_parse_error_exit_code_3(self):
+        """Exit code 3 when .env file has parse error (unclosed quote)"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            (root / '.env').write_text('API_KEY="unclosed quote\n')
+
+            exit_code = main([tmpdir])
+
+            assert exit_code == 3
+
+    def test_env_example_parse_error_exit_code_3(self):
+        """Exit code 3 when .env.example file has parse error"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            (root / '.env').write_text('API_KEY=secret\n')
+            (root / '.env.example').write_text('API_KEY="unclosed\n')
+
+            exit_code = main([tmpdir])
+
+            assert exit_code == 3
+
+    def test_invalid_variable_name_in_env_exit_code_3(self):
+        """Exit code 3 when .env has invalid variable name"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            (root / '.env').write_text('123INVALID=value\n')
+
+            exit_code = main([tmpdir])
+
+            assert exit_code == 3
+
+    def test_env_parse_error_includes_line_number(self):
+        """Parse error should include line number in error message"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            # Error on line 2
+            (root / '.env').write_text('VALID=value\nINVALID="unclosed\n')
+
+            import io
+            import sys
+            old_stderr = sys.stderr
+            sys.stderr = io.StringIO()
+            try:
+                exit_code = main([tmpdir])
+                error_output = sys.stderr.getvalue()
+            finally:
+                sys.stderr = old_stderr
+
+            assert exit_code == 3
+            assert 'line 2' in error_output.lower() or '2:' in error_output

@@ -24,7 +24,7 @@ source .venv/bin/activate
 .venv/bin/pytest
 ```
 
-All 137 tests should pass.
+All 153 tests should pass.
 
 ---
 
@@ -130,6 +130,44 @@ envcheck/
 # Run specific test module
 .venv/bin/pytest tests/test_parser.py -v
 ```
+
+---
+
+## Known Limitations
+
+### Regex-Based Scanning
+
+**envcheck** uses regular expressions to detect environment variable usage in source code. This approach has several trade-offs:
+
+| Limitation | Impact | Workaround |
+|------------|--------|------------|
+| **No semantic analysis** | Cannot distinguish between runtime values and string literals (e.g., `console.log("process.env.FOO")` in a comment or string) | Avoid variable-like strings in comments/logs, or use `--example` to cross-reference |
+| **Dynamic access patterns missed** | Cannot detect computed access like `process.env[prefix + "KEY"]` or `os.environ.get(var_name)` | Use direct string literals for env var names |
+| **No import/require resolution** | Variables imported from config modules (`import { FOO } from './config'`) are not traced to their source | Define variables directly in `.env` or use `--example` |
+| **Framework-specific patterns** | Only covers common patterns (os.environ, process.env, import.meta.env) | Add custom patterns for other frameworks if needed |
+| **False positives in tests/mocks** | Test files with mock env vars may trigger "unused" warnings | Place test env vars in `.env.test` or exclude test dirs |
+
+### Supported Patterns Summary
+
+| Language | Patterns Detected |
+|----------|-------------------|
+| **Python** | `os.environ["VAR"]`, `os.environ.get("VAR")`, `os.getenv("VAR")`, `os.environ.setdefault("VAR", ...)`, `getenv("VAR")` |
+| **JS/TS** | `process.env.VAR`, `process.env["VAR"]`, `process.env.get("VAR")`, `import.meta.env.VAR`, `import.meta.env["VAR"]`, destructuring `const { VAR } = process.env` |
+| **Shell** | `$VAR`, `${VAR}`, `${VAR:-default}`, `${VAR-default}`, `${VAR:?error}`, `${VAR=default}`, `${VAR+alt}` |
+
+### False Positive / Negative Examples
+
+```python
+# FALSE POSITIVE: string literal in comment/log
+print("Checking process.env.API_KEY")  # Not actually reading env var
+
+# FALSE NEGATIVE: dynamic access
+prefix = "API_"
+key = prefix + "KEY"  # Dynamic - not detected
+os.environ.get(key)   # Variable used at runtime but not found
+```
+
+For projects with complex patterns, consider supplementing envcheck with manual review or framework-specific tools.
 
 ---
 

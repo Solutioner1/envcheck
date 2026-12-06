@@ -5,6 +5,18 @@ from pathlib import Path
 from typing import Dict, Set
 
 
+class EnvParseError(Exception):
+    """Exception raised for .env file parsing errors."""
+
+    def __init__(self, message: str, file_path: Path, line_number: int = None):
+        self.file_path = file_path
+        self.line_number = line_number
+        if line_number:
+            super().__init__(f"{file_path}:{line_number}: {message}")
+        else:
+            super().__init__(f"{file_path}: {message}")
+
+
 def _unescape_double_quoted(value: str) -> str:
     """Unescape escape sequences in double-quoted values."""
     # Handle escape sequences: \n, \t, \r, \\, \", \'
@@ -41,6 +53,9 @@ def parse_env_file(file_path: Path) -> Dict[str, str]:
     Ignores comments (lines starting with #) and blank lines.
     Handles quoted values and exports.
     Supports multiline values, variable interpolation, and escape sequences.
+
+    Raises:
+        EnvParseError: If the file contains syntax errors (unclosed quotes, invalid keys, etc.)
     """
     result = {}
 
@@ -49,14 +64,12 @@ def parse_env_file(file_path: Path) -> Dict[str, str]:
 
     content = file_path.read_text(encoding="utf-8")
 
-    # First pass: parse raw key-value pairs, handling multiline quoted values
-    # We need to process the content as a whole to handle multiline values
     lines = content.splitlines()
     i = 0
-    raw_vars = {}  # Store raw values before interpolation
 
     while i < len(lines):
         line = lines[i]
+        line_number = i + 1
         stripped = line.strip()
 
         # Skip empty lines and comments
@@ -70,101 +83,19 @@ def parse_env_file(file_path: Path) -> Dict[str, str]:
             stripped = stripped[export_match.end():]
 
         # Match KEY=VALUE pattern
-        match = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$', stripped)
-        if not match:
-            i += 1
-            continue
-
-        key = match.group(1)
-        value_part = match.group(2)
-
-        # Handle quoted values that may span multiple lines
-        value = ""
-        if value_part.startswith('"') or value_part.startswith("'"):
-            quote_char = value_part[0]
-            # Check if the closing quote is on the same line
-            # Find the closing quote that's not escaped
-            remaining = value_part[1:]
-            escaped = False
-            end_pos = -1
-            for j, ch in enumerate(remaining):
-                if escaped:
-                    escaped = False
-                elif ch == '\\':
-                    escaped = True
-                elif ch == quote_char:
-                    end_pos = j
-                    break
-
-            if end_pos >= 0:
-                # Value is on single line
-                value = remaining[:end_pos]
-                # Check for inline comment after closing quote
-                after_quote = remaining[end_pos + 1:].strip()
-                if after_quote.startswith('#'):
-                    pass  # Ignore comment
-            else:
-                # Multiline value - continue reading lines
-                value = remaining
-                i += 1
-                while i < len(lines):
-                    line = lines[i]
-                    # Find closing quote in this line
-                    escaped = False
-                    end_pos = -1
-                    for j, ch in enumerate(line):
-                        if escaped:
-                            escaped = False
-                        elif ch == '\\':
-                            escaped = True
-                        elif ch == quote_char:
-                            end_pos = j
-                            break
-
-                    if end_pos >= 0:
-                        value += '\n' + line[:end_pos]
-                        break
-                    else:
-                        value += '\n' + line
-                        i += 1
-        else:
-            # Unquoted value - take until comment or end of line
-            value = value_part.split('#')[0].rstrip()
-
-        # Store raw value (will process escapes and interpolation later)
-        raw_vars[key] = value
-        i += 1
-
-    # Second pass: process escape sequences and interpolation
-    # Process in order of definition so earlier vars can be referenced by later ones
-    for key, raw_value in raw_vars.items():
-        # Determine if value was double-quoted (for escape processing)
-        # We need to track this - for simplicity, check if original had double quotes
-        # Actually, we should process based on whether it was quoted with " or '
-        # Let's re-parse to get quote info, or track it during first pass
-        # For now, we'll do a simpler approach: process escapes for all values that came from double quotes
-        # But we don't track that easily. Let's modify approach.
-        pass
-
-    # Re-do with better tracking
-    result = {}
-    i = 0
-    lines = content.splitlines()
-
-    while i < len(lines):
-        line = lines[i]
-        stripped = line.strip()
-
-        if not stripped or stripped.startswith('#'):
-            i += 1
-            continue
-
-        export_match = re.match(r'^\s*export\s+', stripped)
-        if export_match:
-            stripped = stripped[export_match.end():]
-
         match = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$', stripped)
         if not match:
+            # Check if it looks like an invalid key (has = but invalid name)
+            if '=' in stripped:
+                # Try to extract potential key
+                potential_key = stripped.split('=')[0].strip()
+                if potential_key and not re.match(r'^[A-Za-z_][A-Za-z0-9_]*$', potential_key):
+                    raise EnvParseError(
+                        f"Invalid variable name '{potential_key}' (must start with letter/underscore, contain only alphanumeric/underscore)",
+                        file_path,
+                        line_number
+                    )
+            # Silently ignore lines that don't match KEY=VALUE format (original behavior)
             i += 1
             continue
 
@@ -194,10 +125,13 @@ def parse_env_file(file_path: Path) -> Dict[str, str]:
                 value = remaining[:end_pos]
                 after_quote = remaining[end_pos + 1:].strip()
             else:
+                # Multiline value - continue reading lines
                 value = remaining
                 i += 1
+                start_line = line_number
                 while i < len(lines):
                     line = lines[i]
+                    line_number = i + 1
                     escaped = False
                     end_pos = -1
                     for j, ch in enumerate(line):
@@ -215,6 +149,13 @@ def parse_env_file(file_path: Path) -> Dict[str, str]:
                     else:
                         value += '\n' + line
                         i += 1
+                else:
+                    # Reached end of file without closing quote
+                    raise EnvParseError(
+                        f"Unclosed double-quoted string starting at line {start_line}",
+                        file_path,
+                        start_line
+                    )
         elif value_part.startswith("'"):
             was_single_quoted = True
             quote_char = "'"
@@ -234,10 +175,13 @@ def parse_env_file(file_path: Path) -> Dict[str, str]:
                 value = remaining[:end_pos]
                 after_quote = remaining[end_pos + 1:].strip()
             else:
+                # Multiline value - continue reading lines
                 value = remaining
                 i += 1
+                start_line = line_number
                 while i < len(lines):
                     line = lines[i]
+                    line_number = i + 1
                     escaped = False
                     end_pos = -1
                     for j, ch in enumerate(line):
@@ -255,6 +199,13 @@ def parse_env_file(file_path: Path) -> Dict[str, str]:
                     else:
                         value += '\n' + line
                         i += 1
+                else:
+                    # Reached end of file without closing quote
+                    raise EnvParseError(
+                        f"Unclosed single-quoted string starting at line {start_line}",
+                        file_path,
+                        start_line
+                    )
         else:
             # Unquoted - strip inline comments only when # is preceded by whitespace
             # This preserves # in URLs like postgres://user:pass@host:5432/db#fragment
@@ -285,6 +236,9 @@ def get_env_vars(env_path: Path, example_path: Path) -> tuple[Dict[str, str], Di
 
     Returns:
         Tuple of (env_vars, example_vars) where each is a dict of key -> value
+
+    Raises:
+        EnvParseError: If either file contains syntax errors
     """
     env_vars = parse_env_file(env_path)
     example_vars = parse_env_file(example_path)
@@ -294,6 +248,9 @@ def get_env_vars(env_path: Path, example_path: Path) -> tuple[Dict[str, str], Di
 def get_all_defined_vars(env_path: Path, example_path: Path) -> Set[str]:
     """
     Get all defined variable names from both .env and .env.example files.
+
+    Raises:
+        EnvParseError: If either file contains syntax errors
     """
     env_vars, example_vars = get_env_vars(env_path, example_path)
     return set(env_vars.keys()) | set(example_vars.keys())

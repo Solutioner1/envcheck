@@ -460,3 +460,35 @@ class TestScanDirectorySymlinks:
 
             assert result == {'API_KEY'}
             assert 'VENV_SECRET' not in result
+
+
+class TestScanFileEdgeCases:
+    """Tests for edge cases in scan_file function."""
+
+    def test_scan_file_permission_error(self):
+        """PermissionError on file read should not crash, returns empty set"""
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as f:
+            f.write('import os\nos.environ["API_KEY"]\n')
+            f.flush()
+            file_path = Path(f.name)
+
+        # Make file unreadable
+        import os
+        os.chmod(file_path, 0o000)
+        try:
+            result = scan_file(file_path)
+            assert result == set()
+        finally:
+            # Restore permissions for cleanup
+            os.chmod(file_path, 0o644)
+
+    def test_scan_file_is_directory(self):
+        """If file_path is a directory, should not crash"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = scan_file(Path(tmpdir))
+            assert result == set()
+
+    def test_scan_file_non_existent(self):
+        """Non-existent file should return empty set"""
+        result = scan_file(Path('/nonexistent/path/file.py'))
+        assert result == set()

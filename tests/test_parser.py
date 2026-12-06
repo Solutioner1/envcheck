@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from envcheck.parser import parse_env_file, get_env_vars, get_all_defined_vars
+from envcheck.parser import parse_env_file, get_env_vars, get_all_defined_vars, EnvParseError
 
 
 class TestParseEnvFile:
@@ -112,7 +112,6 @@ export DEBUG=true'''
     def test_ignores_invalid_lines(self):
         content = '''INVALID LINE
 =NO_KEY
-123INVALID=value
 VALID_KEY=value'''
         with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
             f.write(content)
@@ -349,6 +348,99 @@ C=${B}_third'''
             f.flush()
             result = parse_env_file(Path(f.name))
         assert result == {'API_KEY': 'secret', 'DEBUG': 'true'}
+
+
+class TestParseEnvFileErrors:
+    """Tests for parse_env_file error handling."""
+
+    def test_unclosed_double_quote_raises_error(self):
+        """Unclosed double-quoted string should raise EnvParseError"""
+        content = 'KEY="unclosed quote'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            with pytest.raises(EnvParseError) as exc_info:
+                parse_env_file(Path(f.name))
+        assert "Unclosed double-quoted string" in str(exc_info.value)
+        assert exc_info.value.line_number == 1
+
+    def test_unclosed_single_quote_raises_error(self):
+        """Unclosed single-quoted string should raise EnvParseError"""
+        content = "KEY='unclosed quote"
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            with pytest.raises(EnvParseError) as exc_info:
+                parse_env_file(Path(f.name))
+        assert "Unclosed single-quoted string" in str(exc_info.value)
+        assert exc_info.value.line_number == 1
+
+    def test_unclosed_multiline_double_quote_raises_error(self):
+        """Unclosed multiline double-quoted string should raise EnvParseError with start line"""
+        content = '''MULTILINE="line1
+line2
+line3'''
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            with pytest.raises(EnvParseError) as exc_info:
+                parse_env_file(Path(f.name))
+        assert "Unclosed double-quoted string starting at line 1" in str(exc_info.value)
+        assert exc_info.value.line_number == 1
+
+    def test_unclosed_multiline_single_quote_raises_error(self):
+        """Unclosed multiline single-quoted string should raise EnvParseError with start line"""
+        content = """MULTILINE='line1
+line2
+line3"""
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            with pytest.raises(EnvParseError) as exc_info:
+                parse_env_file(Path(f.name))
+        assert "Unclosed single-quoted string starting at line 1" in str(exc_info.value)
+        assert exc_info.value.line_number == 1
+
+    def test_invalid_variable_name_raises_error(self):
+        """Invalid variable name (starting with number) should raise EnvParseError"""
+        content = '123INVALID=value'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            with pytest.raises(EnvParseError) as exc_info:
+                parse_env_file(Path(f.name))
+        assert "Invalid variable name" in str(exc_info.value)
+        assert exc_info.value.line_number == 1
+
+    def test_invalid_variable_name_with_special_chars_raises_error(self):
+        """Invalid variable name with special chars should raise EnvParseError"""
+        content = 'INVALID-KEY=value'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            with pytest.raises(EnvParseError) as exc_info:
+                parse_env_file(Path(f.name))
+        assert "Invalid variable name" in str(exc_info.value)
+        assert exc_info.value.line_number == 1
+
+    def test_invalid_syntax_is_ignored(self):
+        """Invalid syntax (no =) should be silently ignored (original behavior)"""
+        content = 'NOT_A_VALID_LINE\nVALID_KEY=value'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            result = parse_env_file(Path(f.name))
+        assert result == {'VALID_KEY': 'value'}
+
+    def test_error_includes_file_path(self):
+        """Error message should include file path"""
+        content = 'KEY="unclosed'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            with pytest.raises(EnvParseError) as exc_info:
+                parse_env_file(Path(f.name))
+        assert f.name in str(exc_info.value)
 
 
 class TestGetEnvVars:
