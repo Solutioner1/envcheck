@@ -5,7 +5,7 @@
 - **Missing variables** — used in code but not defined in `.env` or `.env.example`
 - **Unused variables** — defined in `.env`/`.env.example` but not referenced in code
 
-Supported languages: **Python** (`.py`), **JavaScript** (`.js`, `.jsx`), **TypeScript** (`.ts`, `.tsx`).
+Supported languages: **Python** (`.py`), **JavaScript** (`.js`, `.jsx`), **TypeScript** (`.ts`, `.tsx`), **Shell** (`.sh`, `.bash`), **Vite** (`import.meta.env` in `.js`, `.jsx`, `.ts`, `.tsx`).
 
 ---
 
@@ -93,6 +93,8 @@ envcheck --env-file .env.local --example-file .env.example.local
 3. **Detects** variable usage via patterns:
    - Python: `os.environ["VAR"]`, `os.environ.get("VAR")`, `os.getenv("VAR")`, `os.environ.setdefault("VAR", ...)`, `getenv("VAR")`
    - JS/TS: `process.env.VAR`, `process.env["VAR"]`, `process.env.get("VAR")`, destructuring `const { VAR } = process.env`
+   - Vite/ESM: `import.meta.env.VAR`, `import.meta.env["VAR"]`
+   - Shell: `$VAR`, `${VAR}`, `${VAR:-default}`, `${VAR-default}`, `${VAR:?error}`, `${VAR=default}`, `${VAR+alt}`
 4. **Reports** missing/unused variables with formatted output
 
 ---

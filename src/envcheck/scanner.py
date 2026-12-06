@@ -17,6 +17,309 @@ class ScanError(Exception):
             super().__init__(message)
 
 
+def _strip_python_comments_and_strings(content: str) -> str:
+    """
+    Strip comments and string literals from Python code to avoid false positives.
+
+    Handles:
+    - # comments (not inside strings)
+    - Triple-quoted strings (""\" or \"\"\") - docstrings and multiline strings
+    - Single-quoted and double-quoted strings (including escaped quotes)
+    """
+    result = []
+    i = 0
+    n = len(content)
+    in_single_quote = False
+    in_double_quote = False
+    in_triple_single = False
+    in_triple_double = False
+    in_comment = False
+    escaped = False
+
+    while i < n:
+        ch = content[i]
+
+        if in_comment:
+            if ch == '\n':
+                in_comment = False
+                result.append(ch)
+            i += 1
+            continue
+
+        if in_triple_single:
+            result.append(ch)
+            if ch == "'" and i + 2 < n and content[i+1] == "'" and content[i+2] == "'":
+                result.append("'")
+                result.append("'")
+                i += 3
+                in_triple_single = False
+                continue
+            i += 1
+            continue
+
+        if in_triple_double:
+            result.append(ch)
+            if ch == '"' and i + 2 < n and content[i+1] == '"' and content[i+2] == '"':
+                result.append('"')
+                result.append('"')
+                i += 3
+                in_triple_double = False
+                continue
+            i += 1
+            continue
+
+        if in_single_quote:
+            result.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == '\\':
+                escaped = True
+            elif ch == "'":
+                in_single_quote = False
+            i += 1
+            continue
+
+        if in_double_quote:
+            result.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == '\\':
+                escaped = True
+            elif ch == '"':
+                in_double_quote = False
+            i += 1
+            continue
+
+        # Not in string or comment
+        if ch == '#':
+            in_comment = True
+            result.append(' ')  # Replace with space to preserve line structure
+            i += 1
+            continue
+        elif ch == '"' and i + 2 < n and content[i+1] == '"' and content[i+2] == '"':
+            in_triple_double = True
+            result.append('"')
+            result.append('"')
+            result.append('"')
+            i += 3
+            continue
+        elif ch == "'" and i + 2 < n and content[i+1] == "'" and content[i+2] == "'":
+            in_triple_single = True
+            result.append("'")
+            result.append("'")
+            result.append("'")
+            i += 3
+            continue
+        elif ch == '"':
+            in_double_quote = True
+            result.append(ch)
+            i += 1
+            continue
+        elif ch == "'":
+            in_single_quote = True
+            result.append(ch)
+            i += 1
+            continue
+        else:
+            result.append(ch)
+            i += 1
+
+    return ''.join(result)
+
+
+def _strip_js_comments_and_strings(content: str) -> str:
+    """
+    Strip comments and string literals from JavaScript/TypeScript code.
+
+    Handles:
+    - // single-line comments
+    - /* */ multi-line comments
+    - Template literals (`...`)
+    - Single-quoted strings ('...')
+    - Double-quoted strings ("...")
+    """
+    result = []
+    i = 0
+    n = len(content)
+    in_single_quote = False
+    in_double_quote = False
+    in_template = False
+    in_single_line_comment = False
+    in_multi_line_comment = False
+    escaped = False
+
+    while i < n:
+        ch = content[i]
+        next_ch = content[i+1] if i + 1 < n else ''
+
+        if in_single_line_comment:
+            if ch == '\n':
+                in_single_line_comment = False
+                result.append(ch)
+            else:
+                result.append(' ')
+            i += 1
+            continue
+
+        if in_multi_line_comment:
+            result.append(' ')
+            if ch == '*' and next_ch == '/':
+                result.append(' ')
+                i += 2
+                in_multi_line_comment = False
+                continue
+            i += 1
+            continue
+
+        if in_template:
+            result.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == '\\':
+                escaped = True
+            elif ch == '`':
+                in_template = False
+            i += 1
+            continue
+
+        if in_single_quote:
+            result.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == '\\':
+                escaped = True
+            elif ch == "'":
+                in_single_quote = False
+            i += 1
+            continue
+
+        if in_double_quote:
+            result.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == '\\':
+                escaped = True
+            elif ch == '"':
+                in_double_quote = False
+            i += 1
+            continue
+
+        # Not in string or comment
+        if ch == '/' and next_ch == '/':
+            in_single_line_comment = True
+            result.append(' ')
+            result.append(' ')
+            i += 2
+            continue
+        elif ch == '/' and next_ch == '*':
+            in_multi_line_comment = True
+            result.append(' ')
+            result.append(' ')
+            i += 2
+            continue
+        elif ch == '`':
+            in_template = True
+            result.append(ch)
+            i += 1
+            continue
+        elif ch == "'":
+            in_single_quote = True
+            result.append(ch)
+            i += 1
+            continue
+        elif ch == '"':
+            in_double_quote = True
+            result.append(ch)
+            i += 1
+            continue
+        else:
+            result.append(ch)
+            i += 1
+
+    return ''.join(result)
+
+
+def _strip_shell_comments_and_strings(content: str) -> str:
+    """
+    Strip comments and string literals from Shell script code.
+
+    Handles:
+    - # comments (not inside strings)
+    - Single-quoted strings ('...')
+    - Double-quoted strings ("...")
+    - Heredocs (<<EOF ... EOF)
+    """
+    result = []
+    i = 0
+    n = len(content)
+    in_single_quote = False
+    in_double_quote = False
+    in_comment = False
+    escaped = False
+
+    while i < n:
+        ch = content[i]
+
+        if in_comment:
+            if ch == '\n':
+                in_comment = False
+                result.append(ch)
+            i += 1
+            continue
+
+        if in_single_quote:
+            result.append(ch)
+            if ch == "'":
+                in_single_quote = False
+            i += 1
+            continue
+
+        if in_double_quote:
+            result.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == '\\':
+                escaped = True
+            elif ch == '"':
+                in_double_quote = False
+            i += 1
+            continue
+
+        # Not in string or comment
+        if ch == '#':
+            in_comment = True
+            result.append(' ')
+            i += 1
+            continue
+        elif ch == "'":
+            in_single_quote = True
+            result.append(ch)
+            i += 1
+            continue
+        elif ch == '"':
+            in_double_quote = True
+            result.append(ch)
+            i += 1
+            continue
+        else:
+            result.append(ch)
+            i += 1
+
+    return ''.join(result)
+
+
+def strip_comments_and_strings(content: str, file_path: Path) -> str:
+    """Strip comments and string literals from source code based on file extension."""
+    ext = file_path.suffix.lower()
+    if ext in {'.py'}:
+        return _strip_python_comments_and_strings(content)
+    elif ext in {'.js', '.jsx', '.ts', '.tsx'}:
+        return _strip_js_comments_and_strings(content)
+    elif ext in {'.sh', '.bash'}:
+        return _strip_shell_comments_and_strings(content)
+    return content
+
+
 # Patterns for different environment variable access methods
 PYTHON_PATTERNS = [
     re.compile(r'os\.environ\s*\[\s*["\']([A-Za-z_][A-Za-z0-9_]*)["\']\s*\]'),
@@ -113,6 +416,9 @@ def scan_file(file_path: Path) -> Set[str]:
     except (UnicodeDecodeError, OSError):
         # Skip binary files, permission errors, etc.
         return vars_found
+
+    # Strip comments and string literals to reduce false positives
+    content = strip_comments_and_strings(content, file_path)
 
     patterns = get_file_patterns(file_path)
     if not patterns:

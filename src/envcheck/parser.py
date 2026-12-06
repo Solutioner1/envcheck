@@ -46,6 +46,64 @@ def _interpolate_variables(value: str, vars_dict: Dict[str, str]) -> str:
     return pattern.sub(replace_var, value)
 
 
+def _parse_quoted_value(remaining: str, quote_char: str, lines: list, i: int, line_number: int, file_path: Path, start_line: int) -> tuple[str, int]:
+    """
+    Parse a quoted value (single or double quoted), handling multiline strings.
+
+    Returns:
+        Tuple of (value, new_index) where new_index is the updated line index.
+
+    Raises:
+        EnvParseError: If quote is unclosed
+    """
+    escaped = False
+    end_pos = -1
+    for j, ch in enumerate(remaining):
+        if escaped:
+            escaped = False
+        elif ch == '\\':
+            escaped = True
+        elif ch == quote_char:
+            end_pos = j
+            break
+
+    if end_pos >= 0:
+        value = remaining[:end_pos]
+        return value, i
+    else:
+        # Multiline value - continue reading lines
+        value = remaining
+        i += 1
+        while i < len(lines):
+            line = lines[i]
+            line_number = i + 1
+            escaped = False
+            end_pos = -1
+            for j, ch in enumerate(line):
+                if escaped:
+                    escaped = False
+                elif ch == '\\':
+                    escaped = True
+                elif ch == quote_char:
+                    end_pos = j
+                    break
+
+            if end_pos >= 0:
+                value += '\n' + line[:end_pos]
+                break
+            else:
+                value += '\n' + line
+                i += 1
+        else:
+            # Reached end of file without closing quote
+            raise EnvParseError(
+                f"Unclosed {'double' if quote_char == '\"' else 'single'}-quoted string starting at line {start_line}",
+                file_path,
+                start_line
+            )
+        return value, i
+
+
 def parse_env_file(file_path: Path) -> Dict[str, str]:
     """
     Parse a .env or .env.example file and return a dictionary of key-value pairs.
@@ -108,104 +166,14 @@ def parse_env_file(file_path: Path) -> Dict[str, str]:
 
         if value_part.startswith('"'):
             was_double_quoted = True
-            quote_char = '"'
-            remaining = value_part[1:]
-            escaped = False
-            end_pos = -1
-            for j, ch in enumerate(remaining):
-                if escaped:
-                    escaped = False
-                elif ch == '\\':
-                    escaped = True
-                elif ch == quote_char:
-                    end_pos = j
-                    break
-
-            if end_pos >= 0:
-                value = remaining[:end_pos]
-                after_quote = remaining[end_pos + 1:].strip()
-            else:
-                # Multiline value - continue reading lines
-                value = remaining
-                i += 1
-                start_line = line_number
-                while i < len(lines):
-                    line = lines[i]
-                    line_number = i + 1
-                    escaped = False
-                    end_pos = -1
-                    for j, ch in enumerate(line):
-                        if escaped:
-                            escaped = False
-                        elif ch == '\\':
-                            escaped = True
-                        elif ch == quote_char:
-                            end_pos = j
-                            break
-
-                    if end_pos >= 0:
-                        value += '\n' + line[:end_pos]
-                        break
-                    else:
-                        value += '\n' + line
-                        i += 1
-                else:
-                    # Reached end of file without closing quote
-                    raise EnvParseError(
-                        f"Unclosed double-quoted string starting at line {start_line}",
-                        file_path,
-                        start_line
-                    )
+            value, i = _parse_quoted_value(
+                value_part[1:], '"', lines, i, line_number, file_path, line_number
+            )
         elif value_part.startswith("'"):
             was_single_quoted = True
-            quote_char = "'"
-            remaining = value_part[1:]
-            escaped = False
-            end_pos = -1
-            for j, ch in enumerate(remaining):
-                if escaped:
-                    escaped = False
-                elif ch == '\\':
-                    escaped = True
-                elif ch == quote_char:
-                    end_pos = j
-                    break
-
-            if end_pos >= 0:
-                value = remaining[:end_pos]
-                after_quote = remaining[end_pos + 1:].strip()
-            else:
-                # Multiline value - continue reading lines
-                value = remaining
-                i += 1
-                start_line = line_number
-                while i < len(lines):
-                    line = lines[i]
-                    line_number = i + 1
-                    escaped = False
-                    end_pos = -1
-                    for j, ch in enumerate(line):
-                        if escaped:
-                            escaped = False
-                        elif ch == '\\':
-                            escaped = True
-                        elif ch == quote_char:
-                            end_pos = j
-                            break
-
-                    if end_pos >= 0:
-                        value += '\n' + line[:end_pos]
-                        break
-                    else:
-                        value += '\n' + line
-                        i += 1
-                else:
-                    # Reached end of file without closing quote
-                    raise EnvParseError(
-                        f"Unclosed single-quoted string starting at line {start_line}",
-                        file_path,
-                        start_line
-                    )
+            value, i = _parse_quoted_value(
+                value_part[1:], "'", lines, i, line_number, file_path, line_number
+            )
         else:
             # Unquoted - strip inline comments only when # is preceded by whitespace
             # This preserves # in URLs like postgres://user:pass@host:5432/db#fragment
