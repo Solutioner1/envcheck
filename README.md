@@ -75,18 +75,24 @@ envcheck [PATH] [OPTIONS]
 
 ## Real Output Demo
 
+Create a test project to see envcheck in action:
+
 ```bash
+$ mkdir demo && cd demo
+$ echo 'import os
+os.environ["API_KEY"]
+os.environ["DATABASE_URL"]' > main.py
+$ echo 'API_KEY=secret
+PORT=5432' > .env
 $ envcheck --no-color
 ```
 
 ```
 ✗ Missing variables (used in code, not in .env/.env.example):
-  API_URL
-  MISSING_VAR
+  DATABASE_URL
 
 ⚠ Unused variables (defined but not used in code):
-  SECRET_KEY
-  UNUSED_VAR
+  PORT
 ```
 
 <details>
@@ -98,15 +104,28 @@ $ envcheck
 
 ```
 ✗ Missing variables (used in code, not in .env/.env.example):
-  API_URL
-  MISSING_VAR
+  DATABASE_URL
 
 ⚠ Unused variables (defined but not used in code):
-  SECRET_KEY
-  UNUSED_VAR
+  PORT
 ```
 
 </details>
+
+```bash
+$ envcheck --json
+```
+
+```json
+{
+  "missing": ["DATABASE_URL"],
+  "unused": ["PORT"],
+  "defined_in_env": ["API_KEY", "PORT"],
+  "defined_in_example": [],
+  "used_in_code": ["API_KEY", "DATABASE_URL"],
+  "exit_code": 1
+}
+```
 
 ---
 
