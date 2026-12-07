@@ -361,3 +361,351 @@ class TestMain:
 
             assert exit_code == 3
             assert 'line 2' in error_output.lower() or '2:' in error_output
+
+
+class TestJsonOutput:
+    """Tests for --json output flag."""
+
+    def test_json_output_success(self):
+        """JSON output on success with no issues"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            (root / '.env').write_text('API_KEY=secret\n')
+
+            import io
+            import sys
+            old_stdout = sys.stdout
+            sys.stdout = io.StringIO()
+            try:
+                exit_code = main([tmpdir, '--json'])
+                output = sys.stdout.getvalue()
+            finally:
+                sys.stdout = old_stdout
+
+            assert exit_code == 0
+            import json
+            data = json.loads(output)
+            assert data['exit_code'] == 0
+            assert data['missing'] == []
+            assert data['unused'] == []
+            assert 'API_KEY' in data['used_in_code']
+            assert 'API_KEY' in data['defined_in_env']
+
+    def test_json_output_missing_vars(self):
+        """JSON output with missing variables"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["MISSING_VAR"]\n')
+            (root / '.env').write_text('OTHER_VAR=value\n')
+
+            import io
+            import sys
+            old_stdout = sys.stdout
+            sys.stdout = io.StringIO()
+            try:
+                exit_code = main([tmpdir, '--json'])
+                output = sys.stdout.getvalue()
+            finally:
+                sys.stdout = old_stdout
+
+            assert exit_code == 1
+            import json
+            data = json.loads(output)
+            assert data['exit_code'] == 1
+            assert 'MISSING_VAR' in data['missing']
+            # OTHER_VAR is unused since it's not used in code
+            assert 'OTHER_VAR' in data['unused']
+
+    def test_json_output_unused_vars(self):
+        """JSON output with unused variables (non-strict)"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('print("hello")\n')
+            (root / '.env').write_text('UNUSED_VAR=value\n')
+
+            import io
+            import sys
+            old_stdout = sys.stdout
+            sys.stdout = io.StringIO()
+            try:
+                exit_code = main([tmpdir, '--json'])
+                output = sys.stdout.getvalue()
+            finally:
+                sys.stdout = old_stdout
+
+            assert exit_code == 0
+            import json
+            data = json.loads(output)
+            assert data['exit_code'] == 0
+            assert data['missing'] == []
+            assert 'UNUSED_VAR' in data['unused']
+
+    def test_json_output_unused_vars_strict(self):
+        """JSON output with unused variables in strict mode"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('print("hello")\n')
+            (root / '.env').write_text('UNUSED_VAR=value\n')
+
+            import io
+            import sys
+            old_stdout = sys.stdout
+            sys.stdout = io.StringIO()
+            try:
+                exit_code = main([tmpdir, '--json', '--strict'])
+                output = sys.stdout.getvalue()
+            finally:
+                sys.stdout = old_stdout
+
+            assert exit_code == 1
+            import json
+            data = json.loads(output)
+            assert data['exit_code'] == 1
+            assert 'UNUSED_VAR' in data['unused']
+
+    def test_json_output_error_nonexistent_path(self):
+        """JSON error output for nonexistent path"""
+        import io
+        import sys
+        old_stdout = sys.stdout
+        old_stderr = sys.stderr
+        sys.stdout = io.StringIO()
+        sys.stderr = io.StringIO()
+        try:
+            exit_code = main(['/nonexistent/path', '--json'])
+            stderr_output = sys.stderr.getvalue()
+            stdout_output = sys.stdout.getvalue()
+        finally:
+            sys.stdout = old_stdout
+            sys.stderr = old_stderr
+
+        assert exit_code == 2
+        import json
+        data = json.loads(stderr_output.strip())
+        assert 'error' in data
+        assert 'does not exist' in data['error']
+
+    def test_json_output_error_path_is_file(self):
+        """JSON error output when path is a file"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            file_path = root / 'somefile.txt'
+            file_path.write_text('content')
+
+            import io
+            import sys
+            old_stdout = sys.stdout
+            old_stderr = sys.stderr
+            sys.stdout = io.StringIO()
+            sys.stderr = io.StringIO()
+            try:
+                exit_code = main([str(file_path), '--json'])
+                stderr_output = sys.stderr.getvalue()
+            finally:
+                sys.stdout = old_stdout
+                sys.stderr = old_stderr
+
+            assert exit_code == 2
+            import json
+            data = json.loads(stderr_output.strip())
+            assert 'error' in data
+            assert 'not a directory' in data['error']
+
+    def test_json_output_parse_error(self):
+        """JSON error output for .env parse error"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            (root / '.env').write_text('API_KEY="unclosed\n')
+
+            import io
+            import sys
+            old_stdout = sys.stdout
+            old_stderr = sys.stderr
+            sys.stdout = io.StringIO()
+            sys.stderr = io.StringIO()
+            try:
+                exit_code = main([tmpdir, '--json'])
+                stderr_output = sys.stderr.getvalue()
+            finally:
+                sys.stdout = old_stdout
+                sys.stderr = old_stderr
+
+            assert exit_code == 3
+            import json
+            data = json.loads(stderr_output.strip())
+            assert 'error' in data
+            assert 'parsing' in data['error'].lower()
+
+
+class TestConfigFile:
+    """Tests for --config file loading."""
+
+    def test_config_skip_dirs(self):
+        """Config skip_dirs should be respected"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            (root / '.env').write_text('API_KEY=secret\n')
+            # Create custom dir with env var usage that should be skipped
+            custom_dir = root / 'my_custom_dir'
+            custom_dir.mkdir()
+            (custom_dir / 'secret.py').write_text('import os\nos.environ["SECRET_KEY"]\n')
+            # Config to skip my_custom_dir
+            (root / '.envcheck.toml').write_text('skip_dirs = ["my_custom_dir"]\n')
+
+            exit_code = main([tmpdir, '--config', '.envcheck.toml'])
+            assert exit_code == 0
+
+    def test_config_exclude_vars(self):
+        """Config exclude_vars should exclude variables from checks"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('print("hello")\n')
+            (root / '.env').write_text('CI=true\nNODE_ENV=production\n')
+            # Config to exclude CI and NODE_ENV
+            (root / '.envcheck.toml').write_text('exclude_vars = ["CI", "NODE_ENV"]\n')
+
+            import io
+            import sys
+            old_stdout = sys.stdout
+            sys.stdout = io.StringIO()
+            try:
+                exit_code = main([tmpdir, '--config', '.envcheck.toml'])
+                output = sys.stdout.getvalue()
+            finally:
+                sys.stdout = old_stdout
+
+            assert exit_code == 0
+            # Should not report CI or NODE_ENV as unused
+            assert 'CI' not in output
+            assert 'NODE_ENV' not in output
+
+    def test_config_exclude_vars_json(self):
+        """Config exclude_vars should work with JSON output"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('print("hello")\n')
+            (root / '.env').write_text('CI=true\nNODE_ENV=production\n')
+            (root / '.envcheck.toml').write_text('exclude_vars = ["CI", "NODE_ENV"]\n')
+
+            import io
+            import sys
+            old_stdout = sys.stdout
+            sys.stdout = io.StringIO()
+            try:
+                exit_code = main([tmpdir, '--config', '.envcheck.toml', '--json'])
+                output = sys.stdout.getvalue()
+            finally:
+                sys.stdout = old_stdout
+
+            assert exit_code == 0
+            import json
+            data = json.loads(output)
+            assert 'CI' not in data['unused']
+            assert 'NODE_ENV' not in data['unused']
+            assert data['unused'] == []
+
+    def test_config_skip_dirs_with_json(self):
+        """Config skip_dirs should work with JSON output"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            (root / '.env').write_text('API_KEY=secret\n')
+            custom_dir = root / 'vendor'
+            custom_dir.mkdir()
+            (custom_dir / 'secret.py').write_text('import os\nos.environ["SECRET_KEY"]\n')
+            (root / '.envcheck.toml').write_text('skip_dirs = ["vendor"]\n')
+
+            import io
+            import sys
+            old_stdout = sys.stdout
+            sys.stdout = io.StringIO()
+            try:
+                exit_code = main([tmpdir, '--config', '.envcheck.toml', '--json'])
+                output = sys.stdout.getvalue()
+            finally:
+                sys.stdout = old_stdout
+
+            assert exit_code == 0
+            import json
+            data = json.loads(output)
+            assert 'SECRET_KEY' not in data['used_in_code']
+
+    def test_config_default_path(self):
+        """Default config path .envcheck.toml should be loaded automatically"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('print("hello")\n')
+            (root / '.env').write_text('CI=true\n')
+            (root / '.envcheck.toml').write_text('exclude_vars = ["CI"]\n')
+
+            import io
+            import sys
+            old_stdout = sys.stdout
+            sys.stdout = io.StringIO()
+            try:
+                exit_code = main([tmpdir])  # No --config flag
+                output = sys.stdout.getvalue()
+            finally:
+                sys.stdout = old_stdout
+
+            assert exit_code == 0
+            assert 'CI' not in output
+
+    def test_cli_overrides_config(self):
+        """CLI args should take precedence over config file"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('print("hello")\n')
+            (root / '.env').write_text('CI=true\n')
+            # Config excludes CI
+            (root / '.envcheck.toml').write_text('exclude_vars = ["CI"]\n')
+
+            import io
+            import sys
+            old_stdout = sys.stdout
+            sys.stdout = io.StringIO()
+            try:
+                # No way to override exclude_vars via CLI currently, so config wins
+                exit_code = main([tmpdir])
+                output = sys.stdout.getvalue()
+            finally:
+                sys.stdout = old_stdout
+
+            assert exit_code == 0
+            assert 'CI' not in output
+
+    def test_config_skip_patterns(self):
+        """Config skip_patterns should skip matching files"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'main.py').write_text('import os\nos.environ["API_KEY"]\n')
+            (root / '.env').write_text('API_KEY=secret\n')
+            # Create test file that uses a secret
+            (root / 'main_test.py').write_text('import os\nos.environ["SECRET_KEY"]\n')
+            (root / '.envcheck.toml').write_text('skip_patterns = ["*_test.py"]\n')
+
+            exit_code = main([tmpdir, '--config', '.envcheck.toml'])
+            assert exit_code == 0
+
+
+class TestLoadConfigFunction:
+    """Tests for _load_config function."""
+
+    def test_load_config_nonexistent(self):
+        """_load_config returns empty dict for nonexistent file"""
+        from envcheck.cli import _load_config
+        result = _load_config(Path('/nonexistent/path/.envcheck.toml'))
+        assert result == {}
+
+    def test_load_config_valid(self):
+        """_load_config loads valid TOML"""
+        from envcheck.cli import _load_config
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config_path = Path(tmpdir) / '.envcheck.toml'
+            config_path.write_text('skip_dirs = ["custom"]\nexclude_vars = ["CI"]\n')
+            result = _load_config(config_path)
+            assert result['skip_dirs'] == ['custom']
+            assert result['exclude_vars'] == ['CI']

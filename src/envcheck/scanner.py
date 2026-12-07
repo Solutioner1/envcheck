@@ -367,9 +367,12 @@ ALL_EXTS = PYTHON_EXTS | JS_EXTS | SHELL_EXTS
 SKIP_DIRS = {'.git', 'node_modules', '.venv', 'venv', '__pycache__', '.pytest_cache', 'dist', 'build'}
 
 
-def should_skip_dir(dirname: str) -> bool:
+def should_skip_dir(dirname: str, extra_skip_dirs: list = None) -> bool:
     """Check if a directory should be skipped during scanning."""
-    return dirname in SKIP_DIRS or dirname.startswith('.')
+    skip_set = SKIP_DIRS
+    if extra_skip_dirs:
+        skip_set = skip_set | set(extra_skip_dirs)
+    return dirname in skip_set or dirname.startswith('.')
 
 
 def get_file_patterns(file_path: Path) -> List[re.Pattern]:
@@ -431,33 +434,58 @@ def scan_file(file_path: Path) -> Set[str]:
     return vars_found
 
 
-def scan_directory(root_path: Path) -> Set[str]:
+def should_skip_path(file_path: Path, skip_patterns: list = None) -> bool:
+    """Check if a file path matches any skip pattern."""
+    if skip_patterns is None:
+        return False
+    import fnmatch
+    path_str = str(file_path)
+    for pattern in skip_patterns:
+        if fnmatch.fnmatch(path_str, pattern) or fnmatch.fnmatch(file_path.name, pattern):
+            return True
+        # Also check with forward slashes for consistency
+        if fnmatch.fnmatch(path_str.replace('\\', '/'), pattern.replace('\\', '/')):
+            return True
+    return False
+
+
+def scan_directory(root_path: Path, extra_skip_dirs: list = None, skip_patterns: list = None) -> Set[str]:
     """
     Recursively scan a directory for environment variable usage.
 
-    Returns a set of all variable names found across all scanned files.
+    Args:
+        root_path: Root directory to scan
+        extra_skip_dirs: Additional directories to skip
+        skip_patterns: File patterns to skip (glob patterns)
+
+    Returns:
+        Set of all variable names found across all scanned files.
     """
     all_vars = set()
 
     for dirpath, dirnames, filenames in os.walk(root_path):
         # Filter out skipped directories in-place
-        dirnames[:] = [d for d in dirnames if not should_skip_dir(d)]
+        dirnames[:] = [d for d in dirnames if not should_skip_dir(d, extra_skip_dirs)]
 
         for filename in filenames:
             file_path = Path(dirpath) / filename
             if file_path.suffix.lower() in ALL_EXTS:
+                # Check if file matches skip patterns
+                if should_skip_path(file_path, skip_patterns):
+                    continue
                 vars_found = scan_file(file_path)
                 all_vars.update(vars_found)
 
     return all_vars
 
 
-def scan_project(root_path: Path = None) -> Set[str]:
+def scan_project(root_path: Path = None, extra_skip_dirs: list = None, skip_patterns: list = None) -> Set[str]:
     """
     Scan the project for environment variable usage.
 
     Args:
         root_path: Root directory to scan (defaults to current working directory)
+        extra_skip_dirs: Additional directories to skip
 
     Returns:
         Set of all environment variable names found in source code
@@ -465,4 +493,4 @@ def scan_project(root_path: Path = None) -> Set[str]:
     if root_path is None:
         root_path = Path.cwd()
 
-    return scan_directory(root_path)
+    return scan_directory(root_path, extra_skip_dirs, skip_patterns)

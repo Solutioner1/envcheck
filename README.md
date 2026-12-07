@@ -1,6 +1,9 @@
 # envcheck
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
+![CI](https://github.com/Solutioner1/envcheck/workflows/CI/badge.svg)
+![PyPI](https://img.shields.io/pypi/v/envcheck?label=PyPI)
+![Python](https://img.shields.io/pypi/pyversions/envcheck)
 
 **envcheck** is a zero-dependency Python 3 CLI tool that scans your source code for environment variable usage and compares it against `.env` and `.env.example` files to detect:
 
@@ -43,7 +46,7 @@ envcheck [PATH] [OPTIONS]
 
 | Argument | Default | Description |
 |----------|---------|-------------|
-| `PATH` | `.` | Project root directory to scan |
+| `PATH` | `.` | Project root directory to scan (default: current directory) |
 
 ### Options
 
@@ -54,6 +57,8 @@ envcheck [PATH] [OPTIONS]
 | `--example` | Show variables only in `.env.example` or only in `.env` |
 | `--strict` | Treat unused variables as errors (exit code 1) |
 | `--no-color` | Disable colored terminal output |
+| `--json` | Output results as JSON for CI/CD integration |
+| `--config FILE` | Path to config file (default: `.envcheck.toml` in project root) |
 | `--version` | Show version and exit |
 | `--help` | Show help message and exit |
 
@@ -65,6 +70,43 @@ envcheck [PATH] [OPTIONS]
 | `1` | Missing variables found, **or** `--strict` with unused variables |
 | `2` | Invalid project path (directory does not exist) |
 | `3` | `.env` file parse error (syntax error in file) |
+
+---
+
+## Real Output Demo
+
+```bash
+$ envcheck --no-color
+```
+
+```
+✗ Missing variables (used in code, not in .env/.env.example):
+  API_URL
+  MISSING_VAR
+
+⚠ Unused variables (defined but not used in code):
+  SECRET_KEY
+  UNUSED_VAR
+```
+
+<details>
+<summary>With colors (default)</summary>
+
+```bash
+$ envcheck
+```
+
+```
+✗ Missing variables (used in code, not in .env/.env.example):
+  API_URL
+  MISSING_VAR
+
+⚠ Unused variables (defined but not used in code):
+  SECRET_KEY
+  UNUSED_VAR
+```
+
+</details>
 
 ---
 
@@ -86,8 +128,37 @@ envcheck --strict
 # Disable colors for logs/pipes
 envcheck --no-color
 
+# JSON output for CI/CD pipelines
+envcheck --json
+
 # Custom env file locations
 envcheck --env-file .env.local --example-file .env.example.local
+
+# Use custom config file
+envcheck --config .envcheck.prod.toml
+```
+
+---
+
+## Configuration
+
+Create a `.envcheck.toml` file in your project root to customize behavior:
+
+```toml
+# Directories to skip (in addition to built-ins)
+skip_dirs = ["my_custom_dir", "vendor", "target"]
+
+# File patterns to skip (glob patterns)
+skip_patterns = [
+    "*.test.py",
+    "*_test.py",
+    "tests/**",
+    "cypress/**",
+    "playwright/**",
+]
+
+# Variables to exclude from checks
+exclude_vars = ["CI", "GITHUB_ACTIONS", "NODE_ENV", "VERCEL", "NETLIFY", "RENDER"]
 ```
 
 ---

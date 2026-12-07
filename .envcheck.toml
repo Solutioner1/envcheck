@@ -1,0 +1,36 @@
+# envcheck configuration file
+# Place this in your project root as .envcheck.toml
+
+# Directories to skip during scanning (added to built-in defaults: .git, node_modules, .venv, venv, __pycache__, .pytest_cache, dist, build, hidden dirs)
+skip_dirs = [
+    "my_custom_dir",
+    "vendor",
+    "target",
+]
+
+# File patterns to skip (glob patterns relative to project root)
+skip_patterns = [
+    "*.test.py",
+    "*_test.py",
+    "tests/**",
+    "test/**",
+    "**/test_*.py",
+    "**/*_test.py",
+    "*.spec.js",
+    "*.spec.ts",
+    "*.test.js",
+    "*.test.ts",
+    "cypress/**",
+    "playwright/**",
+]
+
+# Variables to exclude from checks (won't be reported as missing or unused)
+# Useful for intentional variables like CI secrets, feature flags, etc.
+exclude_vars = [
+    "CI",
+    "GITHUB_ACTIONS",
+    "NODE_ENV",
+    "VERCEL",
+    "NETLIFY",
+    "RENDER",
+]
