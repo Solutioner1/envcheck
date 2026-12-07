@@ -23,8 +23,8 @@ def _strip_python_comments_and_strings(content: str) -> str:
 
     Handles:
     - # comments (not inside strings)
-    - Triple-quoted strings (""\" or \"\"\") - docstrings and multiline strings
-    - Single-quoted and double-quoted strings (including escaped quotes)
+    - Triple-quoted strings (""\" or \"\"\") - docstrings and multiline strings (stripped)
+    - Single-quoted and double-quoted strings (including escaped quotes) - preserved for pattern matching
     """
     result = []
     i = 0
@@ -47,28 +47,25 @@ def _strip_python_comments_and_strings(content: str) -> str:
             continue
 
         if in_triple_single:
-            result.append(ch)
+            # Inside triple-single-quoted string - skip everything until closing '''
             if ch == "'" and i + 2 < n and content[i+1] == "'" and content[i+2] == "'":
-                result.append("'")
-                result.append("'")
                 i += 3
                 in_triple_single = False
-                continue
-            i += 1
+            else:
+                i += 1
             continue
 
         if in_triple_double:
-            result.append(ch)
+            # Inside triple-double-quoted string - skip everything until closing """
             if ch == '"' and i + 2 < n and content[i+1] == '"' and content[i+2] == '"':
-                result.append('"')
-                result.append('"')
                 i += 3
                 in_triple_double = False
-                continue
-            i += 1
+            else:
+                i += 1
             continue
 
         if in_single_quote:
+            # Inside single-quoted string - keep content for pattern matching
             result.append(ch)
             if escaped:
                 escaped = False
@@ -80,6 +77,7 @@ def _strip_python_comments_and_strings(content: str) -> str:
             continue
 
         if in_double_quote:
+            # Inside double-quoted string - keep content for pattern matching
             result.append(ch)
             if escaped:
                 escaped = False
@@ -98,16 +96,10 @@ def _strip_python_comments_and_strings(content: str) -> str:
             continue
         elif ch == '"' and i + 2 < n and content[i+1] == '"' and content[i+2] == '"':
             in_triple_double = True
-            result.append('"')
-            result.append('"')
-            result.append('"')
             i += 3
             continue
         elif ch == "'" and i + 2 < n and content[i+1] == "'" and content[i+2] == "'":
             in_triple_single = True
-            result.append("'")
-            result.append("'")
-            result.append("'")
             i += 3
             continue
         elif ch == '"':

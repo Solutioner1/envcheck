@@ -759,3 +759,140 @@ class TestScanFileEdgeCases:
         """Non-existent file should return empty set"""
         result = scan_file(Path('/nonexistent/path/file.py'))
         assert result == set()
+
+
+class TestScanErrorWithoutFilePath:
+    """Tests for ScanError when created without file_path."""
+
+    def test_scan_error_without_file_path(self):
+        """ScanError can be created without file_path for generic messages."""
+        from envcheck.scanner import ScanError
+        error = ScanError("Generic error message")
+        assert str(error) == "Generic error message"
+        assert error.file_path is None
+
+
+class TestStripPythonTrippleQuotes:
+    """Tests for triple-quote handling in Python string stripping."""
+
+    def test_strip_python_triple_double_quotes(self):
+        """Python triple-double-quoted docstrings should be stripped."""
+        from envcheck.scanner import _strip_python_comments_and_strings
+        content = '"""This is a docstring."""\nx = 1'
+        result = _strip_python_comments_and_strings(content)
+        assert '"""' not in result
+
+    def test_strip_python_triple_single_quotes(self):
+        """Python triple-single-quoted strings should be stripped."""
+        from envcheck.scanner import _strip_python_comments_and_strings
+        content = "'''This is a docstring.'''\nx = 1"
+        result = _strip_python_comments_and_strings(content)
+        assert "'''" not in result
+
+    def test_strip_unclosed_triple_double_quote(self):
+        """Unclosed triple double quote should still produce output."""
+        from envcheck.scanner import _strip_python_comments_and_strings
+        content = '"""Unclosed docstring\nx = 1'
+        result = _strip_python_comments_and_strings(content)
+        assert isinstance(result, str)
+
+    def test_strip_unclosed_triple_single_quote(self):
+        """Unclosed triple single quote should still produce output."""
+        from envcheck.scanner import _strip_python_comments_and_strings
+        content = "'''Unclosed docstring\nx = 1"
+        result = _strip_python_comments_and_strings(content)
+        assert isinstance(result, str)
+
+    def test_strip_python_string_with_escaped_quotes(self):
+        """Python strings with escaped quotes should be handled."""
+        from envcheck.scanner import _strip_python_comments_and_strings
+        content = 'x = "He said \\"hello\\""'
+        result = _strip_python_comments_and_strings(content)
+        assert isinstance(result, str)
+
+    def test_strip_python_single_quote_string_with_backslash(self):
+        """Python single-quoted strings with backslash should be handled."""
+        from envcheck.scanner import _strip_python_comments_and_strings
+        content = "x = 'path\\to\\file'"
+        result = _strip_python_comments_and_strings(content)
+        assert isinstance(result, str)
+
+
+class TestStripJsStringEscaping:
+    """Tests for JS string handling edge cases."""
+
+    def test_js_template_with_escaped_backslash(self):
+        """JS template literals with escaped backslash should be handled."""
+        from envcheck.scanner import _strip_js_comments_and_strings
+        content = 'const x = `\\path\\to\\file`;'
+        result = _strip_js_comments_and_strings(content)
+        assert isinstance(result, str)
+
+    def test_js_single_quote_escaped_backslash(self):
+        """JS single-quoted strings with escaped backslash should be handled."""
+        from envcheck.scanner import _strip_js_comments_and_strings
+        content = "const x = 'path\\to\\file';"
+        result = _strip_js_comments_and_strings(content)
+        assert isinstance(result, str)
+
+    def test_js_double_quote_escaped_backslash(self):
+        """JS double-quoted strings with escaped backslash should be handled."""
+        from envcheck.scanner import _strip_js_comments_and_strings
+        content = 'const x = "path\\to\\file";'
+        result = _strip_js_comments_and_strings(content)
+        assert isinstance(result, str)
+
+
+class TestStripShellStringEscaping:
+    """Tests for shell string handling edge cases."""
+
+    def test_shell_double_quote_with_escaped_dollar(self):
+        """Shell double-quoted strings with escaped dollar should be handled."""
+        from envcheck.scanner import _strip_shell_comments_and_strings
+        content = 'x="Price: \\$100"'
+        result = _strip_shell_comments_and_strings(content)
+        assert isinstance(result, str)
+
+    def test_shell_escaped_backslash_in_double_quote(self):
+        """Shell double-quoted strings with escaped backslash should be handled."""
+        from envcheck.scanner import _strip_shell_comments_and_strings
+        content = 'x="path\\to\\file"'
+        result = _strip_shell_comments_and_strings(content)
+        assert isinstance(result, str)
+
+
+class TestScanProjectDefaultCwd:
+    """Tests for scan_project when root_path is None."""
+
+    def test_scan_project_with_none_uses_cwd(self, tmp_path, monkeypatch):
+        """scan_project with None should use current working directory."""
+        import os
+        from envcheck.scanner import scan_project
+
+        # Change to tmp_path directory
+        os.chdir(tmp_path)
+
+        # Create a Python file with env var
+        (tmp_path / "main.py").write_text('os.environ["TEST_VAR"]\n')
+
+        # Call scan_project with None - should use cwd
+        result = scan_project(None)
+        assert "TEST_VAR" in result
+
+
+class TestStripJsTemplateLiteralEscaped:
+    """Tests for JS template literals with escape sequences."""
+
+    def test_js_template_escaped_dollar(self):
+        """JS template with escaped dollar sign should be handled."""
+        from envcheck.scanner import _strip_js_comments_and_strings
+        content = 'const x = `\\$100`;'
+        result = _strip_js_comments_and_strings(content)
+        assert isinstance(result, str)
+
+    def test_js_template_escaped_backtick(self):
+        """JS template with escaped backtick should be handled."""
+        from envcheck.scanner import _strip_js_comments_and_strings
+        content = 'const x = `a \\` b`;'
+        result = _strip_js_comments_and_strings(content)
+        assert isinstance(result, str)

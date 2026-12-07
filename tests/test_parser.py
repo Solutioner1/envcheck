@@ -442,6 +442,66 @@ line3"""
                 parse_env_file(Path(f.name))
         assert f.name in str(exc_info.value)
 
+    def test_env_parse_error_without_line_number(self):
+        """EnvParseError without line_number should format message correctly"""
+        error = EnvParseError("Test error message", Path("/tmp/test.env"))
+        assert str(error) == "/tmp/test.env: Test error message"
+        assert error.line_number is None
+
+    def test_env_parse_error_with_line_number(self):
+        """EnvParseError with line_number should include line in message"""
+        error = EnvParseError("Test error", Path("/tmp/test.env"), line_number=5)
+        assert str(error) == "/tmp/test.env:5: Test error"
+        assert error.line_number == 5
+
+
+class TestParseEnvFileMultilineUnclosed:
+    """Tests for multiline unclosed quote error paths."""
+
+    def test_multiline_unclosed_double_quote_in_middle(self):
+        """Unclosed double-quoted string spanning multiple lines should raise error with start line"""
+        content = 'KEY="line1\nline2\nline3'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            with pytest.raises(EnvParseError) as exc_info:
+                parse_env_file(Path(f.name))
+        assert "Unclosed double-quoted string starting at line 1" in str(exc_info.value)
+        assert exc_info.value.line_number == 1
+
+    def test_multiline_unclosed_single_quote_in_middle(self):
+        """Unclosed single-quoted string spanning multiple lines should raise error with start line"""
+        content = "KEY='line1\nline2\nline3"
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            with pytest.raises(EnvParseError) as exc_info:
+                parse_env_file(Path(f.name))
+        assert "Unclosed single-quoted string starting at line 1" in str(exc_info.value)
+        assert exc_info.value.line_number == 1
+
+    def test_multiline_unclosed_double_quote_starts_on_line2(self):
+        """Unclosed multiline double-quoted string starting on line 2"""
+        content = 'VALID=value\nKEY="line2\nline3'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            with pytest.raises(EnvParseError) as exc_info:
+                parse_env_file(Path(f.name))
+        assert "Unclosed double-quoted string starting at line 2" in str(exc_info.value)
+        assert exc_info.value.line_number == 2
+
+    def test_multiline_unclosed_single_quote_starts_on_line2(self):
+        """Unclosed multiline single-quoted string starting on line 2"""
+        content = "VALID=value\nKEY='line2\nline3"
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.env', delete=False) as f:
+            f.write(content)
+            f.flush()
+            with pytest.raises(EnvParseError) as exc_info:
+                parse_env_file(Path(f.name))
+        assert "Unclosed single-quoted string starting at line 2" in str(exc_info.value)
+        assert exc_info.value.line_number == 2
+
 
 class TestGetEnvVars:
     """Tests for get_env_vars function."""
