@@ -412,26 +412,333 @@ def scan_file(file_path: Path) -> Set[str]:
         # Skip binary files, permission errors, etc.
         return vars_found
 
-    # Strip comments and string literals to reduce false positives
-    content = strip_comments_and_strings(content, file_path)
+    # Get file extension to determine patterns and string boundaries
+    ext = file_path.suffix.lower()
+
+    # Get string boundaries for Python/JS/TS to filter out matches inside strings
+    string_boundaries = []
+    if ext == '.py':
+        string_boundaries = _find_string_boundaries(content)
+    elif ext in {'.js', '.jsx', '.ts', '.tsx'}:
+        string_boundaries = _find_js_string_boundaries(content)
+
+    # Strip comments and strings - strings are preserved for pattern matching
+    # but we'll filter matches that fall within string boundaries
+    content_stripped = strip_comments_and_strings(content, file_path)
 
     patterns = get_file_patterns(file_path)
-    if not patterns:
-        return vars_found
-
-    for pattern in patterns:
-        matches = pattern.findall(content)
-        vars_found.update(matches)
+    if patterns:
+        is_shell = ext in {'.sh', '.bash'}
+        if is_shell:
+            # For shell scripts, filter matches that fall inside SINGLE-quoted strings.
+            # In shell:
+            # - Single-quoted strings ('...') prevent ALL variable expansion
+            # - Double-quoted strings ("...") allow variable expansion (${VAR}, $VAR)
+            # - Therefore, we only filter out matches inside single-quoted strings
+            shell_boundaries = _find_shell_string_boundaries(content)
+            for pattern in patterns:
+                for match in pattern.finditer(content_stripped):
+                    match_start = match.start()
+                    # Filter out only if inside a single-quoted string
+                    if not _is_in_single_quoted_shell_string(match_start, shell_boundaries):
+                        vars_found.add(match.group(1))
+        else:
+            # For Python/JS, filter matches by string boundaries
+            for pattern in patterns:
+                for match in pattern.finditer(content_stripped):
+                    match_start = match.start()
+                    if not _is_in_string(match_start, string_boundaries):
+                        vars_found.add(match.group(1))
 
     # Handle JS destructuring: const { VAR1, VAR2: alias } = process.env;
-    if file_path.suffix.lower() in JS_EXTS:
-        destructuring_matches = JS_DESTRUCTURING_PATTERN.findall(content)
-        for match in destructuring_matches:
-            # Extract individual variable names from the braces content
-            var_matches = DESTRUCTURING_VAR_PATTERN.findall(match)
-            vars_found.update(var_matches)
+    if ext in {'.js', '.jsx', '.ts', '.tsx'}:
+        for match in JS_DESTRUCTURING_PATTERN.finditer(content_stripped):
+            match_start = match.start()
+            if not _is_in_string(match_start, string_boundaries):
+                var_matches = DESTRUCTURING_VAR_PATTERN.findall(match.group(1))
+                vars_found.update(var_matches)
 
     return vars_found
+
+
+def _find_string_boundaries(content: str) -> list:
+    """Find all string literal boundaries in Python code.
+
+    Returns a list of (start, end) tuples for each string literal.
+    """
+    boundaries = []
+    i = 0
+    n = len(content)
+    in_single_quote = False
+    in_double_quote = False
+    in_triple_single = False
+    in_triple_double = False
+    in_comment = False
+    escaped = False
+    string_start = 0  # Track the start position of the current string
+
+    while i < n:
+        ch = content[i]
+
+        if in_comment:
+            if ch == '\n':
+                in_comment = False
+            i += 1
+            continue
+
+        if in_triple_single:
+            if ch == "'" and i + 2 < n and content[i+1] == "'" and content[i+2] == "'":
+                boundaries.append((string_start, i + 3))
+                i += 3
+                in_triple_single = False
+            else:
+                i += 1
+            continue
+
+        if in_triple_double:
+            if ch == '"' and i + 2 < n and content[i+1] == '"' and content[i+2] == '"':
+                boundaries.append((string_start, i + 3))
+                i += 3
+                in_triple_double = False
+            else:
+                i += 1
+            continue
+
+        if in_single_quote:
+            if escaped:
+                escaped = False
+            elif ch == '\\':
+                escaped = True
+            elif ch == "'":
+                in_single_quote = False
+                boundaries.append((string_start, i + 1))
+            i += 1
+            continue
+
+        if in_double_quote:
+            if escaped:
+                escaped = False
+            elif ch == '\\':
+                escaped = True
+            elif ch == '"':
+                in_double_quote = False
+                boundaries.append((string_start, i + 1))
+            i += 1
+            continue
+
+        # Not in string or comment
+        if ch == '#':
+            in_comment = True
+            i += 1
+            continue
+        elif ch == '"' and i + 2 < n and content[i+1] == '"' and content[i+2] == '"':
+            in_triple_double = True
+            string_start = i
+            i += 3
+            continue
+        elif ch == "'" and i + 2 < n and content[i+1] == "'" and content[i+2] == "'":
+            in_triple_single = True
+            string_start = i
+            i += 3
+            continue
+        elif ch == '"':
+            in_double_quote = True
+            string_start = i
+            i += 1
+            continue
+        elif ch == "'":
+            in_single_quote = True
+            string_start = i
+            i += 1
+            continue
+        else:
+            i += 1
+
+    return boundaries
+
+
+def _find_js_string_boundaries(content: str) -> list:
+    """Find all string literal boundaries in JavaScript/TypeScript code.
+
+    Returns a list of (start, end) tuples for each string literal.
+    """
+    boundaries = []
+    i = 0
+    n = len(content)
+    in_single_quote = False
+    in_double_quote = False
+    in_template = False
+    in_single_line_comment = False
+    in_multi_line_comment = False
+    escaped = False
+    string_start = 0
+
+    while i < n:
+        ch = content[i]
+        next_ch = content[i+1] if i + 1 < n else ''
+
+        if in_single_line_comment:
+            if ch == '\n':
+                in_single_line_comment = False
+            i += 1
+            continue
+
+        if in_multi_line_comment:
+            if ch == '*' and next_ch == '/':
+                i += 2
+                in_multi_line_comment = False
+            else:
+                i += 1
+            continue
+
+        if in_template:
+            if escaped:
+                escaped = False
+            elif ch == '\\':
+                escaped = True
+            elif ch == '`':
+                in_template = False
+                boundaries.append((string_start, i + 1))
+            i += 1
+            continue
+
+        if in_single_quote:
+            if escaped:
+                escaped = False
+            elif ch == '\\':
+                escaped = True
+            elif ch == "'":
+                in_single_quote = False
+                boundaries.append((string_start, i + 1))
+            i += 1
+            continue
+
+        if in_double_quote:
+            if escaped:
+                escaped = False
+            elif ch == '\\':
+                escaped = True
+            elif ch == '"':
+                in_double_quote = False
+                boundaries.append((string_start, i + 1))
+            i += 1
+            continue
+
+        # Not in string or comment
+        if ch == '/' and next_ch == '/':
+            in_single_line_comment = True
+            i += 2
+            continue
+        elif ch == '/' and next_ch == '*':
+            in_multi_line_comment = True
+            i += 2
+            continue
+        elif ch == '`':
+            in_template = True
+            string_start = i
+            i += 1
+            continue
+        elif ch == "'":
+            in_single_quote = True
+            string_start = i
+            i += 1
+            continue
+        elif ch == '"':
+            in_double_quote = True
+            string_start = i
+            i += 1
+            continue
+        else:
+            i += 1
+
+    return boundaries
+
+
+def _find_shell_string_boundaries(content: str) -> list:
+    """Find all string literal boundaries in Shell script code.
+
+    Returns a list of (start, end, quote_type) tuples where quote_type is
+    'single' for single-quoted strings and 'double' for double-quoted strings.
+
+    This distinction is important because in shell:
+    - Single-quoted strings ('...') prevent ALL variable expansion
+    - Double-quoted strings ("...") allow variable expansion (${VAR}, $VAR)
+    """
+    boundaries = []
+    i = 0
+    n = len(content)
+    in_single_quote = False
+    in_double_quote = False
+    in_comment = False
+    escaped = False
+    string_start = 0
+
+    while i < n:
+        ch = content[i]
+
+        if in_comment:
+            if ch == '\n':
+                in_comment = False
+            i += 1
+            continue
+
+        if in_single_quote:
+            if ch == "'":
+                in_single_quote = False
+                boundaries.append((string_start, i + 1, 'single'))
+            i += 1
+            continue
+
+        if in_double_quote:
+            if escaped:
+                escaped = False
+            elif ch == '\\':
+                escaped = True
+            elif ch == '"':
+                in_double_quote = False
+                boundaries.append((string_start, i + 1, 'double'))
+            i += 1
+            continue
+
+        # Not in string or comment
+        if ch == '#':
+            in_comment = True
+            i += 1
+            continue
+        elif ch == "'":
+            in_single_quote = True
+            string_start = i
+            i += 1
+            continue
+        elif ch == '"':
+            in_double_quote = True
+            string_start = i
+            i += 1
+            continue
+        else:
+            i += 1
+
+    return boundaries
+
+
+def _is_in_single_quoted_shell_string(pos: int, boundaries: list) -> bool:
+    """Check if a position falls within a single-quoted string in shell code.
+
+    This is used because single-quoted strings in shell prevent all variable
+    expansion, so we should not detect env vars inside them.
+    """
+    for start, end, quote_type in boundaries:
+        if quote_type == 'single' and start <= pos < end:
+            return True
+    return False
+
+
+def _is_in_string(pos: int, boundaries: list) -> bool:
+    """Check if a position falls within any string boundary."""
+    for start, end in boundaries:
+        if start <= pos < end:
+            return True
+    return False
 
 
 def should_skip_path(file_path: Path, skip_patterns: list = None) -> bool:
